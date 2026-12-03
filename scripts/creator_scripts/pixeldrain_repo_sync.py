@@ -37,6 +37,79 @@ def _sources(creator_key: str, options: dict | None) -> list[dict]:
     return [s if isinstance(s, dict) else {'url': s, 'dest': ''} for s in raw]
 
 
+def _valid(url: str) -> bool:
+    return pdu.kind(url) in pdu.SYNCABLE_KINDS
+
+
+def _replace_source(sources: list[dict], idx: int, url: str, dest: str | None = None) -> list[dict]:
+    """Swap the URL of source idx (0-based). dest None keeps the old subfolder; '' means the creator folder."""
+    out = [dict(s) for s in sources]
+    out[idx] = {**out[idx], 'url': url, 'dest': out[idx].get('dest', '') if dest is None else dest}
+    return out
+
+
+def _delete_source(sources: list[dict], idx: int) -> list[dict]:
+    return [dict(s) for i, s in enumerate(sources) if i != idx]
+
+
+def _prompt_new_source() -> dict | None:
+    url = input('  pixeldrain /l/, /u/ or /d/ URL (blank to cancel): ').strip()
+    if not url:
+        return None
+    if not _valid(url):
+        print('  not a pixeldrain /l/ list, /u/ file or /d/ folder share URL.')
+        return None
+    dest = input('  save into which subfolder of this creator folder? (blank = the folder itself): ').strip()
+    return {'url': url, 'dest': dest}
+
+
+def _pick(sources: list[dict], arg: str) -> int | None:
+    if arg.isdigit() and 1 <= int(arg) <= len(sources):
+        return int(arg) - 1
+    print(f'  give a source number 1-{len(sources)}, e.g. "r 2".')
+    return None
+
+
+def _manage_sources(sources: list[dict]) -> list[dict]:
+    """Interactive add / replace / delete loop over the saved sources. Only the saved list changes; files already
+    downloaded and the library DB are untouched (files are matched by pixeldrain id/hash, not by source URL)."""
+    while True:
+        for i, s in enumerate(sources, 1):
+            print(f'  {i}. {s["url"]}  ->  {s.get("dest") or "(creator folder)"}')
+        if not sources:
+            new = _prompt_new_source()
+            if not new:
+                return sources
+            sources = sources + [new]
+            continue
+        cmd = input('  [a]dd, [r]eplace N, [d]elete N (Enter = continue): ').strip().lower()
+        if not cmd:
+            return sources
+        verb, _, arg = cmd.partition(' ')
+        arg = arg.strip()
+        if verb in ('a', 'add'):
+            new = _prompt_new_source()
+            if new:
+                sources = sources + [new]
+        elif verb in ('r', 'replace', 'd', 'delete', 'del'):
+            idx = _pick(sources, arg)
+            if idx is None:
+                continue
+            if verb.startswith('r'):
+                url = input('  new URL (blank to cancel): ').strip()
+                if not url:
+                    continue
+                if not _valid(url):
+                    print('  not a pixeldrain /l/, /u/ or /d/ URL.')
+                    continue
+                dest = input('  subfolder (blank = keep current, - = the creator folder): ').strip()
+                sources = _replace_source(sources, idx, url, None if not dest else ('' if dest == '-' else dest))
+            elif input(f'  remove {sources[idx]["url"]}? Downloaded files stay. (y/N): ').strip().lower() == 'y':
+                sources = _delete_source(sources, idx)
+        else:
+            print('  not understood.')
+
+
 def run(base_path: str, options: dict | None = None) -> None:
     folder_log.ensure_library(base_path)
     interactive = options is None
@@ -44,18 +117,9 @@ def run(base_path: str, options: dict | None = None) -> None:
     root = ps.resolve_root(base_path, interactive)
     sources = _sources(creator_key, options)
     if interactive:
-        for s in sources:
-            print(f'  saved source: {s["url"]}  ->  {s.get("dest") or "(creator folder)"}')
-        if not sources or input('  Add another pixeldrain list/file URL? (y/N): ').strip().lower() == 'y':
-            while True:
-                url = input('  pixeldrain /l/, /u/ or /d/ URL (blank to finish): ').strip()
-                if not url:
-                    break
-                if pdu.kind(url) not in pdu.SYNCABLE_KINDS:
-                    print('  not a pixeldrain /l/ list, /u/ file or /d/ folder share URL.')
-                    continue
-                dest = input('  save into which subfolder of this creator folder? (blank = the folder itself): ').strip()
-                sources.append({'url': url, 'dest': dest})
+        before = [dict(s) for s in sources]
+        sources = _manage_sources(sources)
+        if sources != before:
             profile = creator_profiles.load()
             profile.setdefault(creator_key, {})[ps.SOURCES_KEY] = sources
             creator_profiles.save(profile)
@@ -82,11 +146,14 @@ def run(base_path: str, options: dict | None = None) -> None:
 
 
 def setup_unattended(current: dict) -> dict:
-    """Ask for the pixeldrain sources for 'sa' (Enter keeps what is there)."""
-    have = [s['url'] if isinstance(s, dict) else s for s in current.get('sources', [])]
-    print(f'  current sources: {"; ".join(have) or "(none -- the creator profile\'s saved sources are used)"}')
-    raw = input('  pixeldrain /l/ /u/ /d/ URLs, separated by ; (Enter keeps current): ').strip()
+    """Ask for the pixeldrain sources for 'sa' (Enter keeps what is there, - clears them)."""
+    have = [s if isinstance(s, dict) else {'url': s, 'dest': ''} for s in current.get('sources', [])]
+    print(f'  current sources: {"; ".join(s["url"] for s in have) or "(none -- the creator profile\'s saved sources are used)"}')
+    raw = input('  pixeldrain /l/ /u/ /d/ URLs, separated by ; (Enter keeps current, - clears): ').strip()
     if not raw:
         return current
+    if raw == '-':
+        return {**current, 'sources': []}
+    dests = {s['url']: s.get('dest', '') for s in have}
     urls = [u.strip() for u in raw.split(';')]
-    return {**current, 'sources': [{'url': u, 'dest': ''} for u in urls if pdu.kind(u) in pdu.SYNCABLE_KINDS]}
+    return {**current, 'sources': [{'url': u, 'dest': dests.get(u, '')} for u in urls if _valid(u)]}

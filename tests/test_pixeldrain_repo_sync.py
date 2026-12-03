@@ -14,6 +14,9 @@ import library_db  # noqa: E402
 import pixeldrain_util as pdu  # noqa: E402
 
 import pixeldrain_sync as prs  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from creator_scripts import pixeldrain_repo_sync as prsplug  # noqa: E402
 
 
 def remote(i, name, size=1000, sha=None):
@@ -240,6 +243,48 @@ class UtilTests(unittest.TestCase):
         self.assertEqual(pdu.safe_name('../../etc/passwd'), 'passwd')
         self.assertEqual(pdu.safe_name('a/b\\c.mp4'), 'c.mp4')
         self.assertEqual(pdu.safe_name('..'), 'file')
+
+
+class SourceManagementTests(unittest.TestCase):
+    SRC = [{'url': 'https://pixeldrain.com/l/a', 'dest': 'Paid'}, {'url': 'https://pixeldrain.com/l/b', 'dest': ''}]
+
+    def run_loop(self, answers, sources=None):
+        with mock.patch('builtins.input', side_effect=answers), mock.patch('builtins.print'):
+            return prsplug._manage_sources([dict(s) for s in (sources or self.SRC)])
+
+    def test_replace_keeps_dest_by_default(self):
+        out = self.run_loop(['r 1', 'https://pixeldrain.com/l/new', '', ''])
+        self.assertEqual(out[0], {'url': 'https://pixeldrain.com/l/new', 'dest': 'Paid'})
+        self.assertEqual(out[1], self.SRC[1])
+
+    def test_replace_can_change_dest_or_clear_it(self):
+        out = self.run_loop(['r 1', 'https://pixeldrain.com/l/n', '-', ''])
+        self.assertEqual(out[0]['dest'], '')
+
+    def test_replace_rejects_invalid_url(self):
+        out = self.run_loop(['r 1', 'https://example.com/x', ''])
+        self.assertEqual(out, self.SRC)
+
+    def test_delete_needs_confirmation(self):
+        self.assertEqual(self.run_loop(['d 1', 'n', '']), self.SRC)
+        self.assertEqual(self.run_loop(['d 1', 'y', '']), [self.SRC[1]])
+
+    def test_bad_number_changes_nothing(self):
+        self.assertEqual(self.run_loop(['d 9', 'r x', '']), self.SRC)
+
+    def test_add_then_delete_everything_leaves_empty(self):
+        out = self.run_loop(['d 1', 'y', 'd 1', 'y', ''])
+        self.assertEqual(out, [])
+
+    def test_setup_unattended_keeps_dest_and_clears(self):
+        cur = {'sources': self.SRC}
+        with mock.patch('builtins.print'):
+            with mock.patch('builtins.input', return_value='https://pixeldrain.com/l/a; https://pixeldrain.com/l/z; junk'):
+                out = prsplug.setup_unattended(cur)
+            self.assertEqual(out['sources'], [{'url': 'https://pixeldrain.com/l/a', 'dest': 'Paid'},
+                                              {'url': 'https://pixeldrain.com/l/z', 'dest': ''}])
+            with mock.patch('builtins.input', return_value='-'):
+                self.assertEqual(prsplug.setup_unattended(cur)['sources'], [])
 
 
 if __name__ == '__main__':
