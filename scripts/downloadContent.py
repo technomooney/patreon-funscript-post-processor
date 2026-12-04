@@ -793,7 +793,8 @@ def setup_driver(initial_download_dir: str):
             browser_session.register(driver)
             return driver
         except (WebDriverException, urllib3.exceptions.ProtocolError,
-                urllib3.exceptions.MaxRetryError, TimeoutError) as e:
+                urllib3.exceptions.MaxRetryError, TimeoutError, urllib.error.URLError) as e:
+            # URLError: undetected_chromedriver's driver-version lookup timed out / failed (no cached driver)
             if attempt == max_attempts:
                 raise
             print(f'  [browser] launch attempt {attempt}/{max_attempts} failed '
