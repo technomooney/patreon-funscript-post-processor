@@ -64,8 +64,13 @@ class MatchTests(unittest.TestCase):
     def test_months_and_tiers_from_the_path(self):
         self.assertEqual(mm.path_month('R/Laffey/2026/8/x.7z'), '2026/8')
         self.assertIsNone(mm.path_month('R/free script/ALL/x/x.7z'))
-        self.assertIsNone(mm.path_month('R/Wardrobe/2026/?/x.7z'))
+        self.assertEqual(mm.path_month('R/Wardrobe/2026/?/x.7z'), '2026/0')      # a year with no month
         self.assertEqual(mm.tier_of('R/Laffey/2026/8/x.7z'), 'Laffey')
+
+    def test_a_name_dated_anywhere_is_not_undated(self):
+        arcs = [arc('a', 'R/T/2026/3/Both.7z'), arc('b', 'R/free script/ALL/Both/Both.7z')]
+        t = mm.months_by_name(arcs, [], mm.match(arcs, []))
+        self.assertEqual(t[mm.bz.norm('Both')], ['2026/3'])
 
     def test_month_table_covers_the_library_names_and_the_archive_names(self):
         arcs = [arc('a', 'R/T/2026/10/Orig.7z'), arc('b', 'R/T/2026/2/New One.7z'), arc('c', 'R/free script/ALL/Free/Free.7z')]
@@ -74,7 +79,7 @@ class MatchTests(unittest.TestCase):
         t = mm.months_by_name(arcs, vids, m)
         self.assertEqual(t[mm.bz.norm('Now Called')], ['2026/10'])
         self.assertEqual(t[mm.bz.norm('New One')], ['2026/2'])
-        self.assertNotIn(mm.bz.norm('Free'), t)
+        self.assertEqual(t[mm.bz.norm('Free')], ['undated'])           # the free tier has no year or month
 
 
 if __name__ == '__main__':

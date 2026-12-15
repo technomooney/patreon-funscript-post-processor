@@ -89,7 +89,7 @@ def parse_entry(name: str) -> dict | None:
         return None
     month = None
     if len(dirs) >= 3 and _YEAR.match(dirs[0]) and _MONTH.match(dirs[1]):
-        month = f'{dirs[0]}/{dirs[1]}'
+        month = f'{dirs[0]}/{UNKNOWN_MONTH if dirs[1] == "?" else dirs[1]}'      # a year with no month: <year>/0
         dirs = dirs[2:]
     stem, axis = split_axis(file[: -len('.funscript')])
     tag = ''
@@ -111,16 +111,20 @@ def clean_filename(name: str) -> str:
 # The library: which package folder does a video's script belong in?
 # ---------------------------------------------------------------------------
 
-CURRENT = 'current'
+CURRENT = 'current'       # nobody has said where the video belongs (yet)
+UNDATED = 'undated'       # the source files it with no year or month (the 'free script' tier), next to the year folders
+UNKNOWN_MONTH = '0'       # <year>/0/: still in current/ when its year ended
 
 
 def month_folder(month: str | None, stem: str) -> str:
     """Where a brand-new video's folder goes, relative to the library: <year>/<month>/<video>, the bot zip's layout
-    (year and month spelled as the zip spells them, e.g. 2026/4). The month is the bot zip's to give: a video it has
-    not filed yet waits in current/<video>/ and is moved out by import_zip once the zip does file it."""
+    (year and month spelled as the zip spells them, e.g. 2026/4); undated/<video> for month=UNDATED; current/<video>
+    for None (pize_layout.tidy files it once a source dates it, or moves it to <year>/0/ when its year is over)."""
     name = clean_filename(stem)
     if not month:
         return os.path.join(CURRENT, name)
+    if month == UNDATED:
+        return os.path.join(UNDATED, name)
     return os.path.join(*[clean_filename(p) for p in month.split('/')], name)
 
 
@@ -238,9 +242,8 @@ def fingerprint(data: bytes) -> str | None:
 def new_ledger() -> dict:
     """scripts: zip entry -> what was placed; mega: node handle -> outcome; settings: remembered zip/link;
     months: video name key (norm) -> the year/month folders the zip files it under, earliest first;
-    mega_months: the same from the Mega folder's paths (mega_match), which wins because the videos come from there;
-    names: norm(a library video's name) -> the Mega file's name for the videos the library spells differently."""
-    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}, 'names': {}}
+    mega_months: the same from the Mega folder's paths (mega_match), which wins because the videos come from there."""
+    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}}
 
 
 def load_ledger(path: str) -> dict:
@@ -289,20 +292,20 @@ def download_zip(url: str, dest: str, say=print) -> str:
 # ---------------------------------------------------------------------------
 
 def record_months(zip_path: str, ledger: dict) -> int:
-    """Remember which year/month the zip files every video under (pize_layout puts the video folders there).
-    Returns how many videos' months changed."""
+    """Remember which year/month the zip files every video under (pize_layout puts the video folders there), or
+    ['undated'] for a video it only has outside any year. Returns how many videos' months changed."""
     seen: dict[str, set[str]] = {}
     with zipfile.ZipFile(zip_path) as zf:
         for name in zf.namelist():
             parsed = parse_entry(name)
-            if parsed and parsed['month']:
-                seen.setdefault(norm(parsed['stem']), set()).add(parsed['month'])
+            if parsed:
+                seen.setdefault(norm(parsed['stem']), set()).add(parsed['month'] or UNDATED)
     changed = 0
     for key, months in seen.items():
         def order(m):
             y, _, mo = m.partition('/')
-            return int(y), int(mo) if mo.isdigit() else 99
-        new = sorted(months, key=order)
+            return (int(y), int(mo) if mo.isdigit() else 99) if y.isdigit() else (0, 0)
+        new = sorted((m for m in months if m != UNDATED), key=order) or [UNDATED]
         if ledger['months'].get(key) != new:
             ledger['months'][key] = new
             changed += 1
@@ -449,7 +452,7 @@ def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, dry_
     try:
         for n, (stem, items) in enumerate(sorted(p['new'].items()), 1):
             found = idx.find(stem)
-            month = next((parsed['month'] for _, parsed in items if parsed['month']), None)
+            month = next((parsed['month'] for _, parsed in items if parsed['month']), UNDATED)
             folder_name = found[0] if found else month_folder(month, stem)
             file_stem = (found[1] if found and found[1] else None) or stem
             folder = os.path.join(lib, folder_name)

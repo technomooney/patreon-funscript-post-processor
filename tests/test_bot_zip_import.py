@@ -134,10 +134,16 @@ class ImportTests(unittest.TestCase):
         self.assertEqual((r['new_folders'], r['existing_folders'], r['added']), (0, 1, 1))
         self.assertEqual(self.names(os.path.join('2026', '3', 'Vid')), ['Vid(medium).funscript', 'Vid.mp4'])
 
-    def test_a_script_with_no_year_waits_in_current(self):
+    def test_a_script_filed_with_no_year_goes_to_undated_beside_the_year_folders(self):
         self.make_zip({'Free One/Free One.funscript': script(A)})
         self.run_import()
-        self.assertEqual(self.names(os.path.join('current', 'Free One')), ['Free One.funscript'])
+        self.assertEqual(self.names(os.path.join('undated', 'Free One')), ['Free One.funscript'])
+        self.assertEqual(self.ledger['months'], {bz.norm('Free One'): ['undated']})
+
+    def test_a_video_filed_both_with_and_without_a_year_is_dated(self):
+        self.make_zip({'Both/Both.funscript': script(A), '2026/4/Both/Both.funscript': script(A)})
+        self.run_import()
+        self.assertEqual(self.ledger['months'], {bz.norm('Both'): ['2026/4']})
 
     def test_months_the_zip_files_videos_under_are_remembered_in_the_ledger(self):
         self.make_zip({'2026/10/Vid/(medium)/Vid.funscript': script(A), '2026/2/Vid/(medium)/Vid.funscript': script(A),

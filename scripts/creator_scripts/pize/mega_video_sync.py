@@ -156,8 +156,8 @@ def _walk(root_dir: str) -> list[str]:
 def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracted: str, archive_stem: str,
                  known: set[str], notes: list[str], month: str | None = None) -> list[str]:
     """Move the videos found in *extracted* beside their scripts. A video with no package yet gets
-    <year>/<month>/<name>/ -- *month* ('year/month') is the one in its Mega path -- or current/<name>/ when the path
-    has none. Never overwrites, never touches a video the library already has. Returns the package-relative paths
+    <year>/<month>/<name>/ -- *month* ('year/month') is the one in its Mega path -- or undated/<name>/ when the path
+    has none (the 'free script' tier). Never overwrites, never touches a video the library already has. Returns the package-relative paths
     placed."""
     import downloadContent as dc
     vids = sorted(p for p in _walk(extracted) if dc._is_video_filename(os.path.basename(p)))
@@ -194,15 +194,13 @@ def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracte
 
 def refresh_listing(root: str, lib: str, link: str, ledger: dict, save, rows: list[dict] | None = None) -> list[dict]:
     """List the Mega folder (one request unless *rows* are given), match it against the library's videos and remember what
-    that says: the month of every video (mega_months) and the Mega name of the videos the library spells differently
-    (names), which pize_layout.tidy then files and renames by. Returns the rows."""
+    that says: the month of every video (mega_months), which pize_layout.tidy files by. Returns the rows."""
     import downloadContent as dc
     rows = rows if rows is not None else mega_public.list_folder(link)
     archives = [r for r in rows if r['is_file'] and r['name'].lower().endswith(ARCHIVE_EXTS)]
     vids = mm.library_videos(root, lib, dc._is_video_filename)
     m = mm.match(archives, vids)
     ledger['mega_months'] = mm.months_by_name(archives, vids, m)
-    ledger['names'] = mm.canonical_names(vids, m)
     save()
     return rows
 
@@ -264,7 +262,7 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
                 save()
                 continue
             placed = place_videos(base_path, lib, root, idx, out_dir, c['stem'], known, res['notes'],
-                                 mm.path_month(c['path']))
+                                 mm.path_month(c['path']) or bz.UNDATED)
             if led.get('archive') and os.path.isfile(led['archive']):
                 os.remove(led['archive'])
             ledger['mega'][c['handle']] = {'name': c['name'], 'size': c['size'], 'status': 'done' if placed else 'empty',

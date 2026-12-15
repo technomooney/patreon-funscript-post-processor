@@ -23,11 +23,12 @@ _MAX_CUT = 0.45       # at most this share of the longer name may be the differi
 
 
 def path_month(path: str) -> str | None:
-    """'year/month' out of a MEGA path like 'tier/2026/8/name.7z', or None (the 'free script' tier has none)."""
+    """'year/month' out of a MEGA path like 'tier/2026/8/name.7z' ('year/0' when the month is '?'), or None (the 'free
+    script' tier has no year at all)."""
     parts = path.split('/')
     for a, b in zip(parts, parts[1:-1]):
-        if bz._YEAR.match(a) and b.isdigit() and len(b) <= 2:
-            return f'{a}/{b}'
+        if bz._YEAR.match(a) and ((b.isdigit() and len(b) <= 2) or b == '?'):
+            return f'{a}/{bz.UNKNOWN_MONTH if b == "?" else b}'
     return None
 
 
@@ -117,29 +118,17 @@ def match(archives: list[dict], videos: list[dict]) -> dict:
 
 
 def months_by_name(archives: list[dict], videos: list[dict], m: dict) -> dict[str, list[str]]:
-    """norm(name) -> ['year/month', ...] for every name a matched or unmatched Mega file is known by: the library video's
-    names for a match, the archive's own name for any file. The earliest month first."""
+    """norm(name) -> ['year/month', ...], earliest first, for every name a matched Mega file is known by (the library
+    video's names) and for every Mega file's own name; ['undated'] where the path has no year/month (the 'free script'
+    tier). A name that is dated somewhere is not undated."""
     found: dict[str, set[str]] = {}
-    by_handle = {r['handle']: r for r in archives}
-    for h, info in m['pairs'].items():
-        if info['month']:
-            for n in videos[info['video']]['names']:
-                found.setdefault(bz.norm(n), set()).add(info['month'])
-    for r in archives:
-        mo = path_month(r['path'])
-        if mo:
-            found.setdefault(bz.norm(Path(r['name']).stem), set()).add(mo)
-    key = lambda mo: (int(mo.split('/')[0]), int(mo.split('/')[1]) if mo.split('/')[1].isdigit() else 99)  # noqa: E731
-    return {k: sorted(v, key=key) for k, v in found.items()}
-
-
-def canonical_names(videos: list[dict], m: dict) -> dict[str, str]:
-    """norm(name the library knew a video by) -> the Mega file's name, for the videos matched by 'trimmed' (the library
-    spells them differently). The tidy step renames those videos, and the scripts of the AV1 encode, to the Mega name."""
-    out = {}
     for info in m['pairs'].values():
-        if info['how'] == 'trimmed':
-            canon = Path(info['path'].rsplit('/', 1)[-1]).stem
-            for n in videos[info['video']]['names']:
-                out[bz.norm(n)] = canon
-    return out
+        for n in videos[info['video']]['names']:
+            found.setdefault(bz.norm(n), set()).add(info['month'] or bz.UNDATED)
+    for r in archives:
+        found.setdefault(bz.norm(Path(r['name']).stem), set()).add(path_month(r['path']) or bz.UNDATED)
+
+    def order(mo):
+        y, _, mon = mo.partition('/')
+        return int(y), int(mon) if mon.isdigit() else 99
+    return {k: sorted((x for x in v if x != bz.UNDATED), key=order) or [bz.UNDATED] for k, v in found.items()}

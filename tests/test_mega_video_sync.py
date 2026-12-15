@@ -106,7 +106,7 @@ class MegaVideoSyncTests(unittest.TestCase):
 
     def test_a_video_with_no_package_gets_its_own_folder(self):
         r = self.sync([row('h1', 'R/Wardrobe/2026/?/changfeng (1).7z')], inner='inner video')
-        self.assertEqual(r['placed'], [os.path.join('current', 'changfeng (1)', 'inner video.mp4')])
+        self.assertEqual(r['placed'], [os.path.join('2026', '0', 'changfeng (1)', 'inner video.mp4')])
 
     def test_library_video_named_with_words_taken_out_is_present_not_downloaded(self):
         self.package('Iwara - Loli Dance [abc123]', {'Iwara - Loli Dance [abc123].mp4': b'av1'})
@@ -126,6 +126,10 @@ class MegaVideoSyncTests(unittest.TestCase):
         self.package('Have', {'Have.mp4': b'x'})
         self.sync([row('h1', 'R/T/2026/3/Have.7z'), row('h2', 'R/T/2026/5/New.7z')], dry=True)
         self.assertEqual(self.ledger['mega_months'], {bz.norm('Have'): ['2026/3'], bz.norm('New'): ['2026/5']})
+
+    def test_a_new_video_of_the_undated_tier_is_filed_under_undated(self):
+        r = self.sync([row('h1', 'R/free script/ALL/Free One/Free One.7z')], inner='Free One')
+        self.assertEqual(r['placed'], [os.path.join('undated', 'Free One', 'Free One.mp4')])
 
     def test_second_run_downloads_nothing(self):
         rows = [row('h1', 'R/T/2026/3/Vid.7z')]

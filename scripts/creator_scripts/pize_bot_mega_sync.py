@@ -1,19 +1,21 @@
 """Funscript-bot zip + public MEGA folder -> one package folder per video in the bot's year/month layout, a little at a time.
 
 Pize now serves scripts through a Discord bot (one zip, laid out year/month/<video>/<variant>/...) and videos through a
-public MEGA folder of password-protected .7z files. This brings both into the library, and keeps the whole library in
-one layout every run (pize_layout.py; this creator's _pixeldrain folder only):
+public MEGA folder of password-protected .7z files. This brings both into the library, filed as
 
     <creator>/_pixeldrain/<year>/<month>/<video name>/<video name>.mp4
     <creator>/_pixeldrain/<year>/<month>/<video name>/<video name>(exciting).funscript, ...(exciting).pitch.funscript
-    <creator>/_pixeldrain/current/<video name>/     a video the bot zip has not filed under a month yet
+    <creator>/_pixeldrain/undated/<video name>/     filed with no year or month at all (the 'free script' tier)
+    <creator>/_pixeldrain/current/<video name>/     neither source has said where it belongs (yet)
+    <creator>/_pixeldrain/<year>/0/<video name>/    was still in current/ when its year ended
 
-The month is the bot zip's to give (remembered in the ledger); the last step of each run moves every package that is not
-where that puts it -- the library as it was, videos fetched from Mega before their scripts exist, a video the zip moved.
+The month comes from the Mega folder's paths first and the bot zip's folders second (both remembered in the ledger). The last
+step of each run (pize_layout.py) moves a package whose month has become known or changed and rolls an old current/ one to
+<year>/0/; it only touches folders already inside this layout, so bringing an older library into it is a separate one-off job.
 
-and keeps a ledger so a later run only handles what was added: the zip is read without extracting it and entries already
+A ledger means a later run only handles what was added: the zip is read without extracting it and entries already
 imported are skipped (the bot's copies are jittered by a few ms, so identity is by CRC or action-count/length, not bytes);
-the MEGA folder is listed once and only new files are downloaded, one node at a time.
+the MEGA folder is listed once and only files that match no library video are downloaded, one node at a time.
 
 Rules (user's):
   * the variant tag is the variant folder's name exactly -- nothing mapped, merged or re-cased;
@@ -41,8 +43,8 @@ SCRIPT_ID = mvs.SCRIPT_ID
 LEGACY_IDS = ('pize_pixeldrain_archives', 'pixeldrain_archives')
 MENU_LABEL = 'Funscript bot zip + Mega videos -> library'
 MENU_DESCRIPTION = (
-    'Merges the bot\'s script zip and the new videos of the Mega folder into _pixeldrain/<year>/<month>/<video>/ (current/\n'
-    'until the zip files a video), only what is new since last time, and tidies the rest of the library into that layout.\n'
+    'Merges the bot\'s script zip and the new videos of the Mega folder into _pixeldrain/<year>/<month>/<video>/ (undated/\n'
+    'or current/ when no month is known), only what is new since last time, and files what has been dated since.\n'
     'Tags = the bot\'s folder names; bot scripts replace old copies (old ones to .trash); identical\n'
     'variants merge into the first; videos you already have (compressed or not) are never fetched again.'
 )
@@ -111,30 +113,25 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
     return r
 
 
-def _tidy_layout(base_path, lib, root, ledger, interactive, report, label='LAYOUT', quiet_if_settled=False):
-    """Put every package where the layout says and name the videos after the Mega files (see pize_layout) -- the old
-    library on the first run, later whatever arrived in current/ that has since been filed. Asks first from the menu."""
+def _tidy_layout(base_path, lib, root, ledger, interactive, report):
+    """File whatever arrived or whose month became known (see pize_layout): current/ -> <year>/<month>/, a package the
+    sources moved to another month, and an old current/ package to <year>/0/. Asks first from the menu."""
     pre = layout.tidy(base_path, lib, root, ledger, dry_run=True)
-    if not pre['moves'] and not pre['notes'] and quiet_if_settled:
-        return
     for n in pre['notes']:
         print(f'  note: {n}')
     if not pre['moves']:
-        print(f'  every package is already where the layout puts it ({pre["fine"]} folders).')
-    else:
-        print(f'  {len(pre["moves"])} move(s): {pre["videos"]} video(s) and {pre["scripts"]} script(s) go to '
-              f'<year>/<month>/<video>/ (current/ when no month is known), {len(pre["renames"])} file(s) renamed to the '
-              f'Mega names, {pre["fine"]} folders already fine:')
-        for line in pre['moves'][:8]:
-            print(f'    {line}')
-        if len(pre['moves']) > 8:
-            print(f'    ... and {len(pre["moves"]) - 8} more')
-        if interactive and input('  Move them now? (y/n, default y): ').strip().lower() == 'n':
-            return
+        print(f'  nothing to file ({pre["fine"]} folders in place).')
+        return
+    print(f'  {len(pre["moves"])} folder(s) to move, {pre["fine"]} already in place:')
+    for line in pre['moves'][:8]:
+        print(f'    {line}')
+    if len(pre['moves']) > 8:
+        print(f'    ... and {len(pre["moves"]) - 8} more')
+    if interactive and input('  Move them now? (y/n, default y): ').strip().lower() == 'n':
+        return
     r = layout.tidy(base_path, lib, root, ledger)
-    report.append(f'{label}: {len(r["moves"])} move(s), {len(r["renames"])} rename(s), {r["fine"]} already fine')
+    report.append(f'LAYOUT: {len(r["moves"])} move(s), {r["fine"]} already in place')
     report += [f'  moved: {m}' for m in r['moves']]
-    report += [f'  renamed: {m}' for m in r['renames']]
     report += [f'  note: {n}' for n in r['notes']]
 
 
@@ -208,11 +205,7 @@ def run(base_path: str, options: dict | None = None) -> None:
         if do_mega:
             print('\n== Mega folder ==')
             rows = mvs.refresh_listing(root, lib, link, ledger, save)
-            print(f'  listed {sum(1 for r in rows if r["is_file"])} file(s); matched against the library, '
-                  f'{len(ledger["names"])} name(s) differ from the Mega ones.')
-        if options.get('organize', True):
-            print('\n== Library layout ==')
-            _tidy_layout(base_path, lib, root, ledger, interactive, report)
+            print(f'  listed {sum(1 for r in rows if r["is_file"])} file(s) and matched them against the library.')
         if src:
             print('\n== Scripts ==')
             _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report)
@@ -240,9 +233,9 @@ def run(base_path: str, options: dict | None = None) -> None:
             report += [f'  failed: {p}' for p in r['failed']]
             report += [f'  note: {n}' for n in r['notes']]
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
-        if options.get('organize', True) and (src or do_mega):
-            _tidy_layout(base_path, lib, root, ledger, interactive, report, label='LAYOUT (after the new files)',
-                         quiet_if_settled=True)
+        if options.get('organize', True):
+            print('\n== Library layout ==')
+            _tidy_layout(base_path, lib, root, ledger, interactive, report)
     finally:
         save()
         if action_log.has_entries():
