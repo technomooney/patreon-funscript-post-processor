@@ -39,9 +39,17 @@ _MEGA_PERMANENT = {9: 'mega_not_found', 16: 'mega_blocked', 8: 'mega_expired'}
 _MEGA_RATE_LIMIT = 6   # API_ETOOMANY: "Too many requests for this resource", the exit-6 case
 
 
-def mega_exit_verdict(exit_code: int | None) -> Verdict:
+def mega_exit_verdict(exit_code: int | None, link_status: str | None = None) -> Verdict:
     """Verdict from mega-get's process exit code. -1 is our own stall kill (no progress for a minute), which is
-    deliberately not a verdict: nobody knows why the link stalled."""
+    deliberately not a verdict: nobody knows why the link stalled.
+
+    Exit 6 is ambiguous: a rate limit, or a link that was taken down (removed for breaching MEGA's Terms of Service, or its
+    owner's account suspended). *link_status* is mega_public.link_status's answer to the one metadata question asked
+    when exit 6 happened: 'taken_down' / 'gone' make it permanent; anything else keeps it a rate limit."""
+    if exit_code == _MEGA_RATE_LIMIT and link_status == 'taken_down':
+        return Verdict('mega_taken_down', -exit_code, True)
+    if exit_code == _MEGA_RATE_LIMIT and link_status == 'gone':
+        return Verdict('mega_not_found', -exit_code, True)
     if exit_code is None:
         return Verdict('mega_unknown', None, False)
     if exit_code == -1:

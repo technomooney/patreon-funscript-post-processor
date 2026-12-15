@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts'))
 import downloadContent as dc
 import mega_cooldown
+import mega_public
 
 URL = 'https://mega.nz/file/AbCdEfGh#key'
 
@@ -24,6 +25,9 @@ class ForegroundTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = self._tmp.name
         self.cd = mega_cooldown.Cooldown([300, 900])
+        dc._mega_takedown_streak = 0
+        self.status = mock.patch.object(mega_public, 'link_status', return_value=('unknown', None)).start()   # no network in tests
+        self.addCleanup(mock.patch.stopall)
         for p in (mock.patch.object(dc, '_mega_cooldown', self.cd),
                   mock.patch.object(dc.shutil, 'which', return_value='/usr/bin/mega-get'),
                   mock.patch.object(dc, '_mega_ensure_login', return_value=True),
@@ -41,6 +45,54 @@ class ForegroundTests(unittest.TestCase):
                 dc.download_mega(None, URL, self.dir)
         self.assertEqual(run.call_count, 1)
         self.assertGreater(self.cd.remaining(), 0)
+
+    def test_exit_6_on_a_link_mega_says_was_taken_down_is_no_rate_limit_at_all(self):
+        self.status.return_value = ('taken_down', -6)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(6, stderr='Terms of Service breached')):
+            self.assertFalse(dc.download_mega(None, URL, self.dir))     # a failure, not a deferral
+        self.assertEqual(self.cd.remaining(), 0)                         # nothing paused
+        self.assertEqual((dc._last_failure.reason, dc._last_failure.permanent), ('mega_taken_down', True))
+        self.status.assert_called_once_with(URL)                         # one metadata question, no more
+
+    def test_a_takedown_right_after_a_pause_does_not_count_as_still_limited(self):
+        self.cd.hit()
+        self.cd._until = 0
+        self.cd._hit_at -= 300                                           # the next attempt is the test of that 5 minute pause
+        self.status.return_value = ('taken_down', -6)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)):
+            dc.download_mega(None, URL, self.dir)
+        self.assertEqual(self.cd.bad, 0)                                 # the wait was not blamed
+        self.assertIsNone(self.cd.good)                                  # and not credited either: still undecided
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(0)):
+            self.assertTrue(dc.download_mega(None, URL, self.dir))       # the next link settles it
+        self.assertEqual(self.cd.good, 300)
+
+    def test_exit_6_on_a_live_link_is_still_a_rate_limit(self):
+        self.status.return_value = ('live', None)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)):
+            with self.assertRaises(dc.MegaRateLimitedError):
+                dc.download_mega(None, URL, self.dir)
+        self.assertGreater(self.cd.remaining(), 0)
+
+    def test_after_three_takedowns_in_a_row_the_answer_is_no_longer_believed(self):
+        # a real rate limit may answer the metadata question with -6 too: then treat it as the limit it probably is
+        self.status.return_value = ('taken_down', -6)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)):
+            for _ in range(3):
+                self.assertFalse(dc.download_mega(None, URL, self.dir))
+            with self.assertRaises(dc.MegaRateLimitedError):
+                dc.download_mega(None, URL, self.dir)
+        self.assertEqual(self.status.call_count, 3)                      # and it stopped asking
+        self.assertGreater(self.cd.remaining(), 0)
+
+    def test_a_link_that_downloads_resets_the_takedown_streak(self):
+        self.status.return_value = ('taken_down', -6)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)):
+            for _ in range(2):
+                dc.download_mega(None, URL, self.dir)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(0)):
+            dc.download_mega(None, URL, self.dir)
+        self.assertEqual(dc._mega_takedown_streak, 0)
 
     def test_nothing_is_asked_of_mega_while_the_pause_lasts(self):
         self.cd.hit()

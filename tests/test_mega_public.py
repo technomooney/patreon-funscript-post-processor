@@ -79,5 +79,37 @@ class MegaPublicTests(unittest.TestCase):
         self.assertEqual(rows[0]['name'], 'R')
 
 
+class LinkStatusTests(unittest.TestCase):
+    FILE = 'https://mega.nz/file/AbCdEfGh#keykeykeykeykeykey'
+    FOLDER = 'https://mega.nz/folder/AbCdEfGh#keykeykeykeykeykey'
+
+    def test_a_file_link_answering_minus_6_is_taken_down(self):
+        self.assertEqual(mp.link_status(self.FILE, fetch_file=lambda h: -6), ('taken_down', -6))
+
+    def test_a_file_link_with_metadata_is_live(self):
+        self.assertEqual(mp.link_status(self.FILE, fetch_file=lambda h: {'s': 100, 'at': 'x'}), ('live', None))
+
+    def test_permanent_answers_are_gone_and_others_prove_nothing(self):
+        for code in (-9, -16, -8, -15):
+            self.assertEqual(mp.link_status(self.FILE, fetch_file=lambda h, c=code: c), ('gone', code))
+        for code in (-3, -4, -17, -18):
+            self.assertEqual(mp.link_status(self.FILE, fetch_file=lambda h, c=code: c), ('unknown', code))
+
+    def test_no_connection_is_unknown(self):
+        def boom(h):
+            raise OSError('no route')
+        self.assertEqual(mp.link_status(self.FILE, fetch_file=boom), ('unknown', None))
+
+    def test_a_folder_link_is_asked_with_the_listing_and_a_file_tail_does_not_change_that(self):
+        asked = []
+        self.assertEqual(mp.link_status(self.FOLDER + '/file/NODE12345', fetch_folder=lambda h: asked.append(h) or []), ('live', None))
+        self.assertEqual(asked, ['AbCdEfGh'])
+        refused = mp.MegaRefused(-6, 'x')
+
+        def gone(h):
+            raise refused
+        self.assertEqual(mp.link_status(self.FOLDER, fetch_folder=gone), ('taken_down', -6))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -43,6 +43,7 @@ import link_probe
 import link_probe_browser
 import external_log
 import mega_cooldown
+import mega_public
 import browser_defaults
 import browser_session
 import funscript_utils
@@ -4855,6 +4856,32 @@ def _mega_dir_size(download_dir: str) -> int:
     return total
 
 
+_MEGA_TAKEDOWN_STREAK_LIMIT = 3     # taken-down answers in a row (nothing answered normally between) before they stop being believed
+_mega_takedown_streak = 0
+
+
+def _mega_exit6_status(url: str) -> str:
+    """What exit 6 means for *url*: 'taken_down' / 'gone' (the link is dead for good: no pause, no retry) or anything
+    else ('live', 'unknown', or a streak of takedown answers that looks like a real rate limit answering the question the
+    same way) = a rate limit, as before. One metadata request to MEGA, only when mega-get just exited 6 (see
+    mega_public.link_status for why exit 6 is ambiguous)."""
+    global _mega_takedown_streak
+    if _mega_takedown_streak >= _MEGA_TAKEDOWN_STREAK_LIMIT:
+        return 'streak'
+    status, code = mega_public.link_status(url)
+    external_log.record('mega-api', 'verdict', code, target=url, note=f'link status after mega-get exit 6: {status}')
+    if status in ('taken_down', 'gone'):
+        _mega_takedown_streak += 1
+    else:
+        _mega_takedown_streak = 0
+    return status
+
+
+def _mega_answered_normally() -> None:
+    global _mega_takedown_streak
+    _mega_takedown_streak = 0
+
+
 def _run_mega_get_polling(cmd: list[str], download_dir: str) -> subprocess.CompletedProcess:
     """Run mega-get with no fixed overall timeout, polling _mega_dir_size()
     every _MEGA_POLL_INTERVAL seconds instead. Only gives up — killing the
@@ -5036,6 +5063,7 @@ class _MegaWorker:
 
         if result.returncode in _MEGA_ANSWERED:
             _mega_cooldown.ok()
+            _mega_answered_normally()
         if result.returncode == 0:
             self._log(f'{job["basename"]}: succeeded!')
             self._results.put({'success': True, 'link': job['link'],
@@ -5045,7 +5073,16 @@ class _MegaWorker:
 
         err = _safe(result.stderr.strip()) if result.stderr else '(no output)'
         next_delays = job['delays'][1:]
+        link_status = None
         if result.returncode == _MEGA_RATE_LIMIT_EXIT:
+            link_status = _mega_exit6_status(job['link'])
+            if link_status in ('taken_down', 'gone'):
+                self._log(f'{job["basename"]}: taken down or its account suspended -- not a rate limit, giving up on it')
+                self._results.put({'success': False, 'link': job['link'],
+                                   'download_dir': job['download_dir'], 'basename': job['basename'],
+                                   'filename': _mega_filename_hint(job['download_dir'], before, result.stdout),
+                                   'before': before, 'exit_code': result.returncode, 'link_status': link_status})
+                return
             wait = _mega_cooldown.hit()     # the whole app pauses, not just this job
             self._log(f'{job["basename"]}: still rate limited -- every mega-get now waits {wait // 60} min')
         if result.returncode == _MEGA_RATE_LIMIT_EXIT and next_delays:
@@ -5203,6 +5240,7 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
 
     if result.returncode in _MEGA_ANSWERED:
         _mega_cooldown.ok()
+        _mega_answered_normally()
     if result.returncode == 0:
         global _last_download_skipped
         _mega_flatten_folders(download_dir, before)
@@ -5215,6 +5253,14 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
     err = _safe(result.stderr.strip()) if result.stderr else '(no output)'
     if result.returncode == _MEGA_RATE_LIMIT_EXIT:
         _last_mega_filename_hint = _mega_filename_hint(download_dir, before, result.stdout)
+        _status = _mega_exit6_status(url)
+        if _status in ('taken_down', 'gone'):
+            # Exit 6 is also what a removed link answers: no pause, no retry, and the cooldown's test (the first attempt after
+            # a pause) is left undecided instead of being counted as "still limited".
+            print('  [mega.nz] this link was taken down or its account suspended (MEGA answers: removed for breaching '
+                  'its Terms of Service) -- not a rate limit, skipping it')
+            _note_failure(link_probe.mega_exit_verdict(result.returncode, _status))
+            return False
         wait = _mega_cooldown.hit()
         print(f'  [mega.nz] rate limited -- pausing mega for {wait // 60} min, deferring to background worker')
         raise MegaRateLimitedError([0] * _MEGA_ATTEMPTS_PER_JOB)
@@ -7697,14 +7743,15 @@ def find_and_download(base_path: str, tasks: list | None = None, failures: list 
                      'save_directory': res['download_dir'], 'domain': 'mega.nz'},
                     [f'background mega-get failed, exit code {res.get("exit_code")}, file hint: {hint}',
                      f'(full mega worker output: {mega_worker._log_path})'], outcome='failed (background)')
-                _verdict = link_probe.mega_exit_verdict(res.get('exit_code'))
+                _verdict = link_probe.mega_exit_verdict(res.get('exit_code'), res.get('link_status'))
                 failures.append({'link': res['link'], 'funscript_name': res['basename'], 'filename': hint,
                                  'save_directory': res['download_dir'], 'domain': 'mega.nz',
                                  'reason': _verdict.reason, 'http_status': _verdict.http_status,
                                  'permanent': _verdict.permanent,
                                  'retry_after': (_iso_time(max(_mega_cooldown.until(), time.time()))
-                                                 if res.get('exit_code') == _MEGA_RATE_LIMIT_EXIT else None)})
-                if res.get('exit_code') == _MEGA_RATE_LIMIT_EXIT:
+                                                 if res.get('exit_code') == _MEGA_RATE_LIMIT_EXIT and not _verdict.permanent
+                                                 else None)})
+                if res.get('exit_code') == _MEGA_RATE_LIMIT_EXIT and not _verdict.permanent:
                     mega_error6.append({'link': res['link'], 'funscript_name': res['basename'],
                                         'filename': hint, 'save_directory': res['download_dir']})
 

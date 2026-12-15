@@ -10,6 +10,12 @@ import link_probe as lp  # noqa: E402
 
 
 class MegaExitTests(unittest.TestCase):
+    def test_exit_6_is_permanent_only_when_the_link_status_says_it_was_taken_down(self):
+        self.assertEqual(lp.mega_exit_verdict(6, 'taken_down'), ('mega_taken_down', -6, True))
+        self.assertEqual(lp.mega_exit_verdict(6, 'gone'), ('mega_not_found', -6, True))
+        for status in (None, 'live', 'unknown', 'streak'):
+            self.assertEqual(lp.mega_exit_verdict(6, status), ('mega_too_many_requests', -6, False), status)
+
     def test_gone_blocked_and_expired_are_permanent(self):
         for code, reason in ((9, 'mega_not_found'), (16, 'mega_blocked'), (8, 'mega_expired')):
             self.assertEqual(lp.mega_exit_verdict(code), (reason, -code, True))

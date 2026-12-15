@@ -110,6 +110,57 @@ def decrypt_nodes(nodes: list[dict], folder_key_b64: str) -> list[dict]:
     return list(rows.values())
 
 
+_FILE_LINK = re.compile(r'mega\.(?:nz|co\.nz)/file/([A-Za-z0-9_-]+)')
+_TAKEDOWN_CODE = -6                       # public-node answer for a removed / suspended-owner link (observed live, see link_status)
+_GONE_CODES = {-2, -5, -8, -9, -11, -14, -15, -16}
+
+
+def link_status(url: str, fetch_file=None, fetch_folder=None) -> tuple[str, int | None]:
+    """Ask MEGA ONE question about a public link, metadata only (nothing is downloaded, no transfer quota used):
+    ('live', None), ('taken_down', -6), ('gone', code) or ('unknown', code-or-None).
+
+    Why: mega-get exits 6 both for a rate limit and for a link that was taken down (the file removed for breaching the
+    Terms of Service, or the sharing account suspended). Observed live 2026-12-15: for 7 old Pize post links the public-node
+    API answers -6 every time while other links answer normally, and MEGA's web page for them says "removed after review
+    for breaching our Terms of Service / the account that shared it was suspended". A file link is asked with the
+    public-node request, a folder link (also one with a /file/ tail) with the folder listing. Anything that is not a
+    clear answer -- no connection, a timeout, an error number that proves nothing -- is 'unknown'."""
+    import urllib.error
+    m = _FILE_LINK.search(url or '')
+    try:
+        if m and '/folder/' not in url:
+            data = (fetch_file or _fetch_file)(m.group(1))
+        else:
+            handle, _key = parse_link(url)
+            (fetch_folder or _fetch_nodes)(handle)
+            return 'live', None
+    except MegaRefused as e:
+        return _classify_code(e.code)
+    except (ValueError, OSError, urllib.error.URLError, KeyError, IndexError, TypeError):
+        return 'unknown', None
+    if isinstance(data, int):
+        return _classify_code(data)
+    return 'live', None
+
+
+def _classify_code(code) -> tuple[str, int | None]:
+    if code == _TAKEDOWN_CODE:
+        return 'taken_down', code
+    if code in _GONE_CODES:
+        return 'gone', code
+    return 'unknown', code
+
+
+def _fetch_file(handle: str):
+    """The public-node answer for a file link: the metadata dict, or the error number (an int)."""
+    req = urllib.request.Request('https://g.api.mega.co.nz/cs?id=1',
+                                 data=json.dumps([{'a': 'g', 'p': handle}]).encode(),
+                                 headers={'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0'})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.load(resp)
+    return data[0] if isinstance(data, list) and data else data
+
+
 def list_folder(url: str, fetch=None) -> list[dict]:
     """Every node of the public folder *url* (see decrypt_nodes). *fetch*(handle) is injectable for tests."""
     handle, key = parse_link(url)
