@@ -5,24 +5,28 @@ new messages (discord_history.refresh keeps them in the library database; a late
 the Mega folder links out of them, newest first, and asks MEGA about each candidate at most once EVER:
 
     ok       lists archives that belong to this library's videos -> used, and listed again on later runs as before
-    dead     MEGA says the folder is gone / blocked / expired, the link is malformed, the key opens nothing, or it is
-             empty -> never asked about again
+    dead     no listing could be had: MEGA answers with an error (gone / blocked / expired / anything but "slow down"),
+             refuses the request, sends something unreadable, the link is malformed, the key opens nothing, or the
+             folder is empty -> never asked about again
     foreign  lists fine but is not this creator's video folder (no archive files, or none of the year/month layout and
              none of the library's videos) -> never asked about again
 
-The answer is in the ledger ('links'), so a dead link costs one request in its life, not one per run. A network
-hiccup or a "slow down" answer settles nothing: discovery stops there and the run goes on without videos, saying why.
+The answer is in the ledger ('links'), so a dead link costs one request in its life, not one per run. Only "could not
+reach MEGA at all" (no connection, timeout, a server error) and "slow down" settle nothing: a link that cannot be listed
+while MEGA is answering is as good as dead, but a machine that is offline must not condemn good links. Discovery stops
+there and the run goes on without videos, saying why.
 The listing of the link that wins is handed back so the run does not list it a second time.
 """
 import json
 import re
 import time
+import urllib.error
 
 from creator_scripts.pize import mega_match as mm
 
 ARCHIVE_EXTS = ('.7z', '.zip', '.rar')
 _LINK = re.compile(r'https?://(?:www\.)?mega\.(?:nz|co\.nz)/folder/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)')
-DEAD_CODES = {-8, -9, -16}          # expired, not found, taken down / blocked
+SLOW_DOWN_CODES = {-3, -4, -6}      # try again later / rate limited / too many requests: says nothing about the link
 MAX_CHECKS = 3                      # new candidates asked about per run, newest first
 
 
@@ -88,13 +92,23 @@ def pick(candidates: list[str], ledger: dict, list_folder, vids: list[dict], say
             say(f'  {url[:60]}...: dead ({e}) -- will not be tried again')
             continue
         except mega_public.MegaRefused as e:
-            if e.code in DEAD_CODES:
-                known[url] = {'status': 'dead', 'why': f'MEGA answered {e.code}', 'at': _now()}
-                say(f'  {url[:60]}...: dead (MEGA answered {e.code}: not found, expired or taken down) -- will not be tried again')
-                continue
-            return {'url': None, 'rows': None, 'why': f'MEGA is not answering the listing right now ({e}) -- try later'}
-        except OSError as e:                                      # no network, timeout, ...: says nothing about the link
+            if e.code in SLOW_DOWN_CODES:
+                return {'url': None, 'rows': None, 'why': f'MEGA asked us to slow down ({e}) -- try later'}
+            known[url] = {'status': 'dead', 'why': f'MEGA answered {e.code}', 'at': _now()}
+            say(f'  {url[:60]}...: dead (MEGA answered {e.code}: gone, expired or blocked) -- will not be tried again')
+            continue
+        except urllib.error.HTTPError as e:
+            if e.code >= 500:                                     # MEGA itself is having trouble
+                return {'url': None, 'rows': None, 'why': f'MEGA server error {e.code} -- try later'}
+            known[url] = {'status': 'dead', 'why': f'MEGA refused the request ({e.code})', 'at': _now()}
+            say(f'  {url[:60]}...: dead (MEGA refused the request, HTTP {e.code}) -- will not be tried again')
+            continue
+        except OSError as e:                                      # no connection, timeout, ...: says nothing about the link
             return {'url': None, 'rows': None, 'why': f'could not reach MEGA ({e}) -- try later'}
+        except (KeyError, IndexError, TypeError) as e:           # an answer that is not a folder listing
+            known[url] = {'status': 'dead', 'why': f'unreadable answer ({type(e).__name__})', 'at': _now()}
+            say(f'  {url[:60]}...: dead (MEGA\'s answer is not a folder listing) -- will not be tried again')
+            continue
         status, why = judge(rows, vids)
         known[url] = {'status': status, 'why': why, 'at': _now()}
         if status == 'ok':

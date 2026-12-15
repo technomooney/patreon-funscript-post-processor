@@ -7,6 +7,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 
+import urllib.error  # noqa: E402
+
 import mega_public  # noqa: E402
 from creator_scripts.pize import mega_link_discovery as mld  # noqa: E402
 
@@ -109,6 +111,20 @@ class PickTests(unittest.TestCase):
             self.assertIsNone(r['url'])
             self.assertEqual((led.get('links'), self.asked), ({}, [A]))          # B was not even tried; nothing recorded
             self.assertIn('try later', r['why'])
+
+    def test_any_listing_failure_while_mega_is_answering_is_dead(self):
+        http = lambda c: urllib.error.HTTPError('u', c, 'x', {}, None)          # noqa: E731
+        for err in (mega_public.MegaRefused(-2, 'bad args'), mega_public.MegaRefused(None, 'odd'), http(404), http(403),
+                    KeyError('f'), TypeError('x')):
+            led = {}
+            r = mld.pick([A, B], led, self.lister({A: err, B: GOOD}), [], say=lambda *_: None)
+            self.assertEqual((r['url'], led['links'][A]['status']), (B, 'dead'), repr(err))
+
+    def test_a_server_error_or_being_offline_condemns_nothing(self):
+        for err in (urllib.error.HTTPError('u', 503, 'x', {}, None), urllib.error.URLError('no route'), TimeoutError()):
+            led = {}
+            r = mld.pick([A, B], led, self.lister({A: err, B: GOOD}), [], say=lambda *_: None)
+            self.assertEqual((r['url'], led.get('links')), (None, {}), repr(err))
 
     def test_a_link_that_stopped_working_is_marked_dead_and_replaced(self):
         led = {'links': {A: {'status': 'ok'}}}
