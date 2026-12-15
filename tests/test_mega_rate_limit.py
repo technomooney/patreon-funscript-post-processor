@@ -39,6 +39,18 @@ class ForegroundTests(unittest.TestCase):
         self._tmp.cleanup()
         dc._note_failure(None)
 
+    def test_a_file_link_is_saved_inside_the_folder_a_folder_link_is_left_alone(self):
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(0)) as run:
+            dc.download_mega(None, URL, self.dir)
+            dc.download_mega(None, 'https://mega.nz/folder/AbCdEfGh#key', self.dir)
+            dc.download_mega(None, 'https://mega.nz/folder/AbCdEfGh#key/file/NodeHndl', self.dir)   # one file inside a folder
+        file_cmd, folder_cmd, inner_cmd = (c.args[0] for c in run.call_args_list)
+        self.assertEqual(file_cmd[-1], self.dir + os.sep)       # without it MEGAcmd saves "<dir> (1)" beside the folder
+        self.assertEqual(folder_cmd[-2:], ['https://mega.nz/folder/AbCdEfGh#key', self.dir])
+        self.assertIn('-m', folder_cmd)
+        self.assertEqual(inner_cmd[-1], self.dir + os.sep)
+        self.assertNotIn('-m', inner_cmd)
+
     def test_exit_6_starts_a_pause_and_defers(self):
         with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)) as run:
             with self.assertRaises(dc.MegaRateLimitedError):

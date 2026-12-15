@@ -5198,13 +5198,21 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
     # above download_dir (literally "<download_dir> (1)"), invisible to the
     # before/after os.listdir(download_dir) diff this function relies on to
     # detect what was downloaded. Confirmed absent without -m.
+    parsed = urlparse(url)
+    # A whole folder is /folder/<id>#<key>; ONE file inside a folder is /folder/<id>#<key>/file/<handle> (the tail sits in
+    # the fragment) and behaves like a file link.
+    whole_folder = '/folder/' in parsed.path and '/file/' not in parsed.fragment
     cmd = [mega_get]
-    if '/folder/' in urlparse(url).path:
+    if whole_folder:
         cmd.append('-m')
     password = _mega_link_passwords.get(url)
     if password:
         cmd.append(f'--password={password}')
-    cmd += [url, download_dir]
+    # A FILE link needs the trailing separator on the destination: verified live (MEGAcmd, 2026-12-15) that
+    # `mega-get <file link> <empty existing dir>` saves the whole file as a sibling named "<dir> (1)" (no real name, no
+    # extension, nothing inside the dir), while `<dir>/` saves it inside under its real name. Folder links are left as
+    # they were (they are saved inside, as <dir>/<folder name>).
+    cmd += [url, download_dir if whole_folder else os.path.join(download_dir, '')]
 
     with _mega_get_lock:
         # (checked inside the lock: the worker may have been rate limited while we waited for it)
