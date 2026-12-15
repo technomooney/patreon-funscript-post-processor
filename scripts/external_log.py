@@ -1,7 +1,7 @@
 """A record of every failed call into a program or service we do not control (mega-get, mega-login, 7z, ffprobe, ffmpeg,
-fpcalc, yt-dlp, MEGA's listing API, ...), kept in the machine-wide app database (<app home>/app.db, table
-external_events) -- the same place the MEGA rate-limit events live, because what these tools do follows the machine,
-the account and the IP address, not one library.
+fpcalc, yt-dlp, MEGA's listing API, ...), kept in their own database file, <app home>/external_errors.db (table external_events), so
+random exit codes and tool output never clutter app.db (creator profiles, passwords, ...). It is machine-wide, not
+per library, because what these tools do follows the machine, the account and the IP address.
 
 Why: our own code can be read and fixed; these cannot, and their errors are often only a line of text on stderr. The
 exit code alone is not enough -- MEGA's exit 6 is "too many concurrent connections or transfers" OR "Terms of Service
@@ -97,9 +97,21 @@ def _target_of(cmd, tool: str) -> str:
     return ''
 
 
+DB_NAME = 'external_errors.db'
+BUSY_TIMEOUT_MS = 30000
+
+
+def db_path() -> str:
+    import app_paths
+    return os.path.join(app_paths.app_home(), DB_NAME)
+
+
 def _connect():
-    import app_db
-    con = app_db.connect()
+    import sqlite3
+    con = sqlite3.connect(db_path(), timeout=BUSY_TIMEOUT_MS / 1000)
+    con.row_factory = sqlite3.Row
+    con.execute(f'PRAGMA busy_timeout={BUSY_TIMEOUT_MS}')
+    con.execute('PRAGMA journal_mode=WAL')
     for stmt in _SCHEMA:
         con.execute(stmt)
     return con

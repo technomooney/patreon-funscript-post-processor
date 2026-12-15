@@ -8,7 +8,6 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 
-import app_db  # noqa: E402
 import external_log as xl  # noqa: E402
 
 PY = sys.executable
@@ -95,6 +94,17 @@ class ExternalLogTests(unittest.TestCase):
     def test_recording_never_raises(self):
         os.environ['LIBRARY_TOOLS_HOME'] = '/proc/definitely/not/writable'
         xl.record('t', 'exit', 1, stderr='x')            # no exception
+
+    def test_errors_live_in_their_own_file_not_in_the_app_database(self):
+        import app_db
+        xl.record('mega-get', 'exit', 6, stderr='x')
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, 'external_errors.db')))
+        con = app_db.connect()                     # app.db as the rest of the app opens it
+        try:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            con.close()
+        self.assertNotIn('external_events', tables)
 
     def test_summary_groups_by_message(self):
         for _ in range(3):
