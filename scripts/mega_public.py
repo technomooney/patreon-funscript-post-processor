@@ -1,0 +1,106 @@
+"""List a public MEGA folder link without logging in, so a sync can see what is in it before downloading anything.
+
+`mega-ls` cannot read a link (and `mega-login <folderlink>` would replace the user's account session), so this asks
+MEGA's public API for the folder's node list -- one request -- and decrypts the names locally with the key that is in
+the link. Files themselves are then fetched one at a time with `mega-get`, through a deep link to the single node:
+
+    https://mega.nz/folder/<folder handle>#<key>/file/<node handle>        (verified: downloads just that file)
+
+so a folder that grows only ever costs the new files, never a re-download of the whole thing.
+
+Node attributes are AES-CBC under the node's own key; a node's key is AES-ECB-wrapped under the folder key. A node can
+carry several wrapped keys ("<handle>:<key>/<handle>:<key>"): the ones addressed to other users do not open with the
+folder key, so each is tried until the attributes decrypt.
+"""
+import base64
+import json
+import re
+import struct
+import urllib.request
+
+_LINK = re.compile(r'mega\.(?:nz|co\.nz)/folder/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)')
+
+
+def parse_link(url: str) -> tuple[str, str]:
+    """(folder handle, folder key) of a public folder link. ValueError for anything else."""
+    m = _LINK.search(url or '')
+    if not m:
+        raise ValueError(f'not a MEGA folder link with a key: {url!r}')
+    return m.group(1), m.group(2)
+
+
+def file_link(url: str, node_handle: str) -> str:
+    """A link to one file inside the folder, in the form `mega-get` accepts."""
+    handle, key = parse_link(url)
+    return f'https://mega.nz/folder/{handle}#{key}/file/{node_handle}'
+
+
+def _b64d(s: str) -> bytes:
+    s = s.replace('-', '+').replace('_', '/').replace(',', '')
+    return base64.b64decode(s + '=' * (-len(s) % 4))
+
+
+def _aes():
+    from Cryptodome.Cipher import AES        # pycryptodomex (requirements.txt)
+    return AES
+
+
+def _fetch_nodes(handle: str) -> list[dict]:
+    req = urllib.request.Request(f'https://g.api.mega.co.nz/cs?id=1&n={handle}',
+                                 data=json.dumps([{'a': 'f', 'c': 1, 'r': 1}]).encode(),
+                                 headers={'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0'})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.load(resp)
+    if not isinstance(data, list) or not data or isinstance(data[0], int):
+        raise RuntimeError(f'MEGA refused the folder listing (answer: {data!r:.80})')
+    return data[0]['f']
+
+
+def _name_of(node: dict, folder_key: bytes) -> str | None:
+    AES = _aes()
+    for part in str(node.get('k', '')).split('/'):
+        if ':' not in part:
+            continue
+        try:
+            wrapped = _b64d(part.split(':', 1)[1])
+            if len(wrapped) % 16:
+                continue
+            nk = AES.new(folder_key, AES.MODE_ECB).decrypt(wrapped)
+            if node['t'] == 0:
+                if len(nk) != 32:
+                    continue
+                w = struct.unpack('>8I', nk)
+                key16 = struct.pack('>4I', w[0] ^ w[4], w[1] ^ w[5], w[2] ^ w[6], w[3] ^ w[7])
+            else:
+                key16 = nk[:16]
+            attr = AES.new(key16, AES.MODE_CBC, b'\0' * 16).decrypt(_b64d(node['a'])).rstrip(b'\0')
+            if attr.startswith(b'MEGA{'):
+                return json.loads(attr[4:].decode('utf-8'))['n']
+        except (ValueError, KeyError, UnicodeDecodeError, struct.error):
+            continue
+    return None
+
+
+def decrypt_nodes(nodes: list[dict], folder_key_b64: str) -> list[dict]:
+    """Rows {handle, parent, is_file, size, ts, name, path} for every node, root first. A name that cannot be
+    decrypted is '?' (and counted by callers as unreadable)."""
+    folder_key = _b64d(folder_key_b64)
+    rows = {}
+    for n in nodes:
+        name = _name_of(n, folder_key)
+        rows[n['h']] = {'handle': n['h'], 'parent': n.get('p'), 'is_file': n['t'] == 0, 'size': n.get('s') or 0,
+                        'ts': n.get('ts'), 'name': name if name is not None else '?'}
+    for r in rows.values():
+        parts, cur, seen = [], r, set()
+        while cur is not None and cur['handle'] not in seen:
+            seen.add(cur['handle'])
+            parts.append(cur['name'])
+            cur = rows.get(cur['parent'])
+        r['path'] = '/'.join(reversed(parts))
+    return list(rows.values())
+
+
+def list_folder(url: str, fetch=None) -> list[dict]:
+    """Every node of the public folder *url* (see decrypt_nodes). *fetch*(handle) is injectable for tests."""
+    handle, key = parse_link(url)
+    return decrypt_nodes((fetch or _fetch_nodes)(handle), key)
