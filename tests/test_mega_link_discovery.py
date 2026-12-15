@@ -112,13 +112,36 @@ class PickTests(unittest.TestCase):
             self.assertEqual((led.get('links'), self.asked), ({}, [A]))          # B was not even tried; nothing recorded
             self.assertIn('try later', r['why'])
 
-    def test_any_listing_failure_while_mega_is_answering_is_dead(self):
-        http = lambda c: urllib.error.HTTPError('u', c, 'x', {}, None)          # noqa: E731
-        for err in (mega_public.MegaRefused(-2, 'bad args'), mega_public.MegaRefused(None, 'odd'), http(404), http(403),
-                    KeyError('f'), TypeError('x')):
+    def test_the_permanent_mega_answers_make_a_link_dead_at_once(self):
+        for code in (-2, -5, -8, -9, -11, -14, -16):
             led = {}
-            r = mld.pick([A, B], led, self.lister({A: err, B: GOOD}), [], say=lambda *_: None)
-            self.assertEqual((r['url'], led['links'][A]['status']), (B, 'dead'), repr(err))
+            r = mld.pick([A, B], led, self.lister({A: mega_public.MegaRefused(code, 'x'), B: GOOD}), [], say=lambda *_: None)
+            self.assertEqual((r['url'], led['links'][A]['status']), (B, 'dead'), code)
+
+    def test_try_again_later_answers_settle_nothing_and_stop_there(self):
+        for code in (-1, -3, -4, -6, -13, -17, -18, -19):
+            led = {}
+            r = mld.pick([A, B], led, self.lister({A: mega_public.MegaRefused(code, 'x'), B: GOOD}), [], say=lambda *_: None)
+            self.assertEqual((r['url'], led.get('links')), (None, {}), code)
+
+    def test_other_failures_to_list_are_strikes_and_the_third_in_a_row_is_dead(self):
+        http404 = urllib.error.HTTPError('u', 404, 'x', {}, None)
+        for err in (mega_public.MegaRefused(-12, 'x'), mega_public.MegaRefused(None, 'odd'), http404, KeyError('f')):
+            led = {}
+            for n in (1, 2):
+                r = mld.pick([A, B], led, self.lister({A: err, B: GOOD}), [], say=lambda *_: None)
+                self.assertEqual((r['url'], led['links'][A]['status'], led['links'][A]['strikes']), (B, 'suspect', n), repr(err))
+            mld.pick([A, B], led, self.lister({A: err, B: GOOD}), [], say=lambda *_: None)
+            self.assertEqual(led['links'][A]['status'], 'dead', repr(err))
+            self.asked.clear()
+            mld.pick([A, B], led, self.lister({B: GOOD}), [], say=lambda *_: None)
+            self.assertEqual(self.asked, [B])                                    # dead: not asked about again
+
+    def test_a_good_listing_clears_the_strikes(self):
+        led = {'links': {A: {'status': 'suspect', 'strikes': 2}}}
+        r = mld.pick([A], led, self.lister({A: GOOD}), [], say=lambda *_: None)
+        self.assertEqual((r['url'], led['links'][A]['status']), (A, 'ok'))
+        self.assertNotIn('strikes', led['links'][A])
 
     def test_a_server_error_or_being_offline_condemns_nothing(self):
         for err in (urllib.error.HTTPError('u', 503, 'x', {}, None), urllib.error.URLError('no route'), TimeoutError()):
