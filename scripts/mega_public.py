@@ -45,6 +45,15 @@ def _aes():
     return AES
 
 
+class MegaRefused(RuntimeError):
+    """MEGA answered the listing with an error number instead of the folder (.code: -9 not found, -16 blocked/taken
+    down, -8 expired, -3/-4 asked us to slow down, ...)."""
+
+    def __init__(self, code, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 def _fetch_nodes(handle: str) -> list[dict]:
     req = urllib.request.Request(f'https://g.api.mega.co.nz/cs?id=1&n={handle}',
                                  data=json.dumps([{'a': 'f', 'c': 1, 'r': 1}]).encode(),
@@ -52,7 +61,8 @@ def _fetch_nodes(handle: str) -> list[dict]:
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = json.load(resp)
     if not isinstance(data, list) or not data or isinstance(data[0], int):
-        raise RuntimeError(f'MEGA refused the folder listing (answer: {data!r:.80})')
+        code = data if isinstance(data, int) else (data[0] if isinstance(data, list) and data and isinstance(data[0], int) else None)
+        raise MegaRefused(code, f'MEGA refused the folder listing (answer: {data!r:.80})')
     return data[0]['f']
 
 

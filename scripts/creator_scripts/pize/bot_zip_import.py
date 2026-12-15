@@ -242,8 +242,9 @@ def fingerprint(data: bytes) -> str | None:
 def new_ledger() -> dict:
     """scripts: zip entry -> what was placed; mega: node handle -> outcome; settings: remembered zip/link;
     months: video name key (norm) -> the year/month folders the zip files it under, earliest first;
-    mega_months: the same from the Mega folder's paths (mega_match), which wins because the videos come from there."""
-    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}}
+    mega_months: the same from the Mega folder's paths (mega_match), which wins because the videos come from there;
+    links: Mega folder link -> 'ok' / 'dead' / 'foreign' (mega_link_discovery), so a dead one is asked about once."""
+    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}, 'links': {}}
 
 
 def load_ledger(path: str) -> dict:

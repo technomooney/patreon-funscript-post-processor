@@ -65,14 +65,26 @@ class MegaVideoSyncTests(unittest.TestCase):
             return True, 'pw'
         return extract
 
-    def sync(self, rows, select=lambda pl: pl['candidates'], inner=None, dry=False, download=None):
+    def sync(self, rows, select=lambda pl: pl['candidates'], inner=None, dry=False, download=None, retry_failed=False):
         action_log.start('t', self.base, journal='t')
         try:
             return mvs.sync_videos(self.base, self.lib, self.root, LINK, self.ledger, lambda: None, 'pize', select,
                                    say=lambda *_: None, rows=rows, download=download or self.fake_download,
-                                   extract=self.fake_extract(inner), dry_run=dry)
+                                   extract=self.fake_extract(inner), dry_run=dry, retry_failed=retry_failed)
         finally:
             action_log.finish()
+
+    def test_a_file_that_fails_twice_through_a_link_is_not_tried_a_third_time_until_the_link_changes(self):
+        rows = [row('h1', 'R/T/2026/3/Broken.7z')]
+        for _ in range(2):
+            r = self.sync(rows, download=lambda url, dest: None)
+            self.assertEqual(r['failed'], ['R/T/2026/3/Broken.7z'])
+        self.assertEqual(self.ledger['mega']['h1']['fails'], 2)
+        r = self.sync(rows, dry=True)
+        self.assertEqual((r['plan']['candidates'], r['plan']['broken']), ([], ['R/T/2026/3/Broken.7z']))
+        self.assertEqual(len(self.sync(rows, dry=True, retry_failed=True)['plan']['candidates']), 1)   # asked for
+        self.ledger['mega']['h1']['via'] = 'AN-OLDER-FOLDER'                                          # the link changed
+        self.assertEqual(len(self.sync(rows, dry=True)['plan']['candidates']), 1)
 
     def test_videos_the_library_has_are_never_candidates(self):
         self.package('Have', {'Have.mp4': b'av1'})                       # by name in a package

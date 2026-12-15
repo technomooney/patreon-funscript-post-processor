@@ -65,13 +65,17 @@ def bz_video_exts() -> tuple[str, ...]:
     return tuple(dc._VIDEO_EXTENSIONS)
 
 
+MAX_FAILS = 2       # a file that failed this often through the same folder link is not tried again until the link changes
+
+
 def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str], matches: dict | None = None,
-         vids: list[dict] | None = None) -> dict:
+         vids: list[dict] | None = None, via: str | None = None, retry_failed: bool = False) -> dict:
     """Sort the folder's files into settled / already in the library / candidates to download. *matches* is
     mega_match.match() of the folder against the library's videos (*vids*): a matched file is present, however the
-    library's copy is named or compressed."""
+    library's copy is named or compressed. *via* is the folder link in use: a file that already failed MAX_FAILS times
+    through it is left out (reported under 'broken') unless *retry_failed*."""
     out = {'candidates': [], 'present': 0, 'settled': 0, 'unreadable': 0, 'not_archives': 0, 'same_name': [],
-           'trimmed': [], 'unmatched_videos': []}
+           'trimmed': [], 'unmatched_videos': [], 'broken': []}
     pairs = (matches or {}).get('pairs', {})
     if matches:
         out['unmatched_videos'] = [f"{vids[i]['folder']}/{vids[i]['file']}" for i in matches['unmatched_videos']]
@@ -85,6 +89,10 @@ def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str], matc
         led = ledger['mega'].get(r['handle'])
         if led and led.get('status') in ('done', 'present', 'empty'):
             out['settled'] += 1
+            continue
+        if (led and led.get('status') == 'failed' and not retry_failed and led.get('via') == via
+                and led.get('fails', 1) >= MAX_FAILS):
+            out['broken'].append(r['path'])
             continue
         stem = stem_of(r['name'])
         pair = pairs.get(r['handle'])
@@ -206,7 +214,8 @@ def refresh_listing(root: str, lib: str, link: str, ledger: dict, save, rows: li
 
 
 def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, save, creator_key: str, select,
-                say=print, rows: list[dict] | None = None, download=None, extract=None, dry_run: bool = False) -> dict:
+                say=print, rows: list[dict] | None = None, download=None, extract=None, dry_run: bool = False,
+                retry_failed: bool = False) -> dict:
     """List the folder, work out what is new, let *select*(plan) pick (it returns the candidates to fetch), fetch them.
     *download*(url, dir) -> archive path and *extract*(archive, dest, creator_key) -> (ok, password) are injectable."""
     import extract_variant_archives as eva
@@ -220,7 +229,8 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
     archives = [r for r in rows if r['is_file'] and r['name'].lower().endswith(ARCHIVE_EXTS)]
     vids = mm.library_videos(root, lib, dc._is_video_filename)
     matches = mm.match(archives, vids)
-    pl = plan(rows, ledger, idx, known, matches, vids)
+    via = mega_public.parse_link(link)[0]
+    pl = plan(rows, ledger, idx, known, matches, vids, via=via, retry_failed=retry_failed)
     save()
     res = {'plan': pl, 'chosen': 0, 'placed': [], 'locked': [], 'failed': [], 'notes': [], 'stopped': None}
     if dry_run:
@@ -243,7 +253,8 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
                     break
                 if not archive:
                     ledger['mega'][c['handle']] = {'name': c['name'], 'size': c['size'], 'status': 'failed',
-                                                   'at': _now(), 'path': c['path']}
+                                                   'at': _now(), 'path': c['path'], 'via': via,
+                                                   'fails': (led.get('fails', 0) if led.get('via') == via else 0) + 1}
                     res['failed'].append(c['path'])
                     save()
                     continue

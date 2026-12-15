@@ -17,6 +17,12 @@ A ledger means a later run only handles what was added: the zip is read without 
 imported are skipped (the bot's copies are jittered by a few ms, so identity is by CRC or action-count/length, not bytes);
 the MEGA folder is listed once and only files that match no library video are downloaded, one node at a time.
 
+The Mega folder link is read from the creator's Discord channel each run (it will change; Pize posts it only there): new
+messages are stored in the library database, the Mega folder links in them are tried newest first, and each link is settled
+once -- working, dead (gone/expired/blocked/empty) or not this creator's -- so a dead one is never asked about again (see
+mega_link_discovery). The same read records the newest passwords. A video that failed twice through the current link is
+skipped until the link changes. Pasting a link yourself still works and skips Discord.
+
 Rules (user's):
   * the variant tag is the variant folder's name exactly -- nothing mapped, merged or re-cased;
   * the bot's copy replaces an older copy of the same variant (the old one goes to .trash; undo restores it);
@@ -34,6 +40,7 @@ import sys
 import action_log
 from creator_scripts.pize import bot_zip_import as bz
 import folder_log
+from creator_scripts.pize import mega_link_discovery as mld
 from creator_scripts.pize import mega_video_sync as mvs
 from creator_scripts.pize import pize_layout as layout
 
@@ -135,6 +142,37 @@ def _tidy_layout(base_path, lib, root, ledger, interactive, report):
     report += [f'  note: {n}' for n in r['notes']]
 
 
+def _find_link(root, lib, creator_key, ledger, save, options, typed: str) -> dict:
+    """The Mega folder link to use: one typed/configured by hand as is, otherwise the newest working one in the creator's
+    Discord channel (mega_link_discovery). Returns {'url', 'rows' (its listing, or None), 'why'}."""
+    if typed:
+        return {'url': typed, 'rows': None, 'why': ''}
+    import discord_history
+    import discord_parser
+    import discord_store
+    import downloadContent as dc
+    import mega_public
+    from creator_scripts.pize import mega_match as mm
+    channel = options.get('discord_channel') or None
+    print('  looking for the current Mega folder link in the Discord channel ...')
+    rows = discord_history.refresh(root, creator_key, channel=channel)
+    if rows is None:
+        print('  could not read the channel just now -- going by the messages already stored')
+    elif rows:
+        discord_parser.record_passwords(creator_key, rows)       # the same read also brings the latest passwords
+    stored = discord_store.stored_messages(root, discord_store.scope(creator_key, channel))
+    found = mld.folder_links(stored)
+    print(f'  {len(found)} Mega folder link(s) in {len(stored)} stored message(s).')
+    candidates = [f['url'] for f in found]
+    saved = mld.canonical(ledger['settings'].get('mega_link', ''))
+    if saved and saved not in candidates:
+        candidates.append(saved)                                   # a link typed in an earlier version of this plugin
+    vids = mm.library_videos(root, lib, dc._is_video_filename)
+    res = mld.pick(candidates, ledger, mega_public.list_folder, vids)
+    save()
+    return res
+
+
 def _choose_interactively(pl: dict) -> list[dict]:
     cands = pl['candidates']
     total = sum(c['size'] for c in cands)
@@ -190,21 +228,32 @@ def run(base_path: str, options: dict | None = None) -> None:
     src = options['zip'] if 'zip' in options else (
         _ask('Funscript bot zip -- path, or the bot\'s download link (Enter = skip scripts)', st.get('zip', ''))
         if interactive else '')
-    link = options['mega_link'] if 'mega_link' in options else (
-        _ask('Mega folder link (Enter = skip videos)', st.get('mega_link', '')) if interactive else '')
-    do_mega = bool(link) and options.get('mega', True)
+    typed = options.get('mega_link', '')
+    use_discord = options.get('discord_links', True)
+    if interactive:
+        typed = input('Mega folder link (Enter = find the current one in the Discord channel, "-" = no videos, '
+                      'or paste one): ').strip()
+        use_discord = typed != '-'
+        typed = '' if typed == '-' else typed
     if src and not src.lower().startswith('http'):
         st['zip'] = src
-    if link:
-        st['mega_link'] = link
 
     report: list[str] = []
     action_log.start(SCRIPT_ID, base_path, journal=SCRIPT_ID)
     try:
-        rows = None
-        if do_mega:
+        rows, link, why = None, '', ''
+        if options.get('mega', True) and (typed or use_discord):
             print('\n== Mega folder ==')
-            rows = mvs.refresh_listing(root, lib, link, ledger, save)
+            found = _find_link(root, lib, creator_key, ledger, save, options, typed)
+            link, rows, why = found['url'], found['rows'], found.get('why', '')
+            if link:
+                st['mega_link'] = link
+            else:
+                print(f'  no videos this run: {why}')
+                report.append(f'VIDEOS skipped: {why}')
+        do_mega = bool(link)
+        if do_mega:
+            rows = mvs.refresh_listing(root, lib, link, ledger, save, rows=rows)
             print(f'  listed {sum(1 for r in rows if r["is_file"])} file(s) and matched them against the library.')
         if src:
             print('\n== Scripts ==')
@@ -219,18 +268,23 @@ def run(base_path: str, options: dict | None = None) -> None:
                     return _choose_interactively(pl)
                 return mvs.choose(pl['candidates'], tiers, int(cap * 1e9) if cap else None)
 
-            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows)
+            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows,
+                                retry_failed=bool(options.get('retry_failed')))
             pl = r['plan']
             print(f'\n  videos: {len(r["placed"])} placed, {len(r["locked"])} locked (no known password), '
                   f'{len(r["failed"])} failed.')
             if r['stopped']:
                 print(f'  {r["stopped"]}')
+            if pl['broken']:
+                print(f'  {len(pl["broken"])} file(s) failed twice through this link and are skipped until the link '
+                      f'changes (listed in the report).')
             report.append(f'VIDEOS from {link}: placed {len(r["placed"])}, locked {len(r["locked"])}, '
                           f'failed {len(r["failed"])}, already in library {pl["present"]}, unreadable names '
                           f'{pl["unreadable"]}')
             report += [f'  placed: {p}' for p in r['placed']]
             report += [f'  locked: {p}' for p in r['locked']]
             report += [f'  failed: {p}' for p in r['failed']]
+            report += [f'  failed before, skipped: {p}' for p in pl['broken']]
             report += [f'  note: {n}' for n in r['notes']]
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
         if options.get('organize', True):
@@ -262,9 +316,11 @@ def setup_unattended(current: dict) -> dict:
     out = dict(current)
     z = input(f'  Bot zip path (Enter keeps "{current.get("zip", "")}", "-" clears): ').strip()
     out['zip'] = '' if z == '-' else (z or current.get('zip', ''))
-    m = input(f'  Mega folder link (Enter keeps "{current.get("mega_link", "")}", "-" clears): ').strip()
-    out['mega_link'] = '' if m == '-' else (m or current.get('mega_link', ''))
-    if out['mega_link']:
+    m = input('  Mega folder link (Enter = find the current one in the Discord channel each run, "-" = no videos, '
+              'or paste a fixed one): ').strip()
+    out['discord_links'] = m != '-'
+    out['mega_link'] = '' if m in ('', '-') else m
+    if out['discord_links']:
         cap = input(f'  Max GB of videos per run (Enter keeps "{current.get("mega_max_gb") or "no limit"}", 0 = no limit): ').strip()
         out['mega_max_gb'] = (float(cap) or None) if cap else current.get('mega_max_gb')
     return out
