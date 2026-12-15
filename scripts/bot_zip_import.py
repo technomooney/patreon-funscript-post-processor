@@ -199,7 +199,30 @@ def fingerprint(data: bytes) -> str | None:
 # ---------------------------------------------------------------------------
 
 def new_ledger() -> dict:
-    return {'scripts': {}, 'mega': {}, 'zip': {}}
+    """scripts: zip entry -> what was placed; mega: node handle -> outcome; settings: remembered zip/link."""
+    return {'scripts': {}, 'mega': {}, 'settings': {}}
+
+
+def load_ledger(path: str) -> dict:
+    ledger = new_ledger()
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        for k in ledger:
+            ledger[k] = loaded.get(k) or {}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f'{path} is unreadable ({e}); fix or move it rather than start over, or every script and '
+                           'video would be processed again') from e
+    return ledger
+
+
+def save_ledger(path: str, ledger: dict) -> None:
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(ledger, f, ensure_ascii=False)
+    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------------------
