@@ -1,0 +1,198 @@
+"""pize_layout: the library ends up in <year>/<month>/<video>/ (current/ when the zip has no month), repeatably."""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
+
+import action_log  # noqa: E402
+import bot_zip_import as bz  # noqa: E402
+import folder_log  # noqa: E402
+import library_db  # noqa: E402
+import pize_layout as layout  # noqa: E402
+import undo_last_action  # noqa: E402
+from creator_scripts import pixeldrain_archives as pa  # noqa: E402
+
+J = os.path.join
+
+
+class LayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get('LIBRARY_TOOLS_HOME'), os.environ.get('ACTION_LOG_POINTER_PATH')
+        os.environ['LIBRARY_TOOLS_HOME'] = self.tmp.name
+        os.environ['ACTION_LOG_POINTER_PATH'] = os.path.join(self.tmp.name, 'pointer.json')
+        self.base = os.path.join(self.tmp.name, 'Pize')
+        self.lib = os.path.join(self.base, '_pixeldrain')
+        os.makedirs(self.lib)
+        self.root = folder_log.ensure_library(self.base)
+        self.ledger = bz.new_ledger()
+
+    def tearDown(self):
+        for k, v in zip(('LIBRARY_TOOLS_HOME', 'ACTION_LOG_POINTER_PATH'), self.old):
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.tmp.cleanup()
+
+    def put(self, folder, *names, db=True):
+        d = J(self.lib, folder)
+        os.makedirs(d, exist_ok=True)
+        for n in names:
+            with open(J(d, n), 'wb') as fh:
+                fh.write(b'x')
+            if db and n.endswith('.mp4'):
+                library_db.add_file(self.root, 't', folder=J('_pixeldrain', folder), orig_name=n, cur_name=n,
+                                    state='compressed')
+
+    def month(self, stem, *months):
+        self.ledger['months'][bz.norm(stem)] = list(months)
+
+    def tidy(self, dry=False):
+        action_log.start('t', self.base, journal='t')
+        try:
+            return layout.tidy(self.base, self.lib, self.root, self.ledger, pa, dry_run=dry, say=lambda *_: None)
+        finally:
+            action_log.finish()
+
+    def names(self, *parts):
+        return sorted(os.listdir(J(self.lib, *parts)))
+
+    def test_flat_single_video_folder_moves_to_its_month_database_follows(self):
+        self.put('Vid', 'Vid.mp4', 'Vid(medium).funscript', '.manifest-like.txt')
+        self.month('Vid', '2026/4')
+        r = self.tidy()
+        self.assertEqual(self.names('2026', '4', 'Vid'), ['.manifest-like.txt', 'Vid(medium).funscript', 'Vid.mp4'])
+        self.assertFalse(os.path.exists(J(self.lib, 'Vid')))
+        row, = library_db.find_files(self.root, cur_name='Vid.mp4')
+        self.assertEqual((row['folder'], row['state']), (J('_pixeldrain', '2026', '4', 'Vid'), 'compressed'))
+        self.assertEqual((r['folders'], r['videos']), (1, 1))
+
+    def test_folder_named_differently_from_its_video_gets_the_videos_name(self):
+        self.put('Some package', 'Real Name.mp4', 'Real Name.funscript')
+        self.month('Real Name', '2026/4')
+        self.tidy()
+        self.assertEqual(self.names('2026', '4', 'Real Name'), ['Real Name.funscript', 'Real Name.mp4'])
+
+    def test_collection_folder_is_split_one_video_at_a_time_with_its_own_scripts(self):
+        self.put('Laffey2026.02', 'A.mp4', 'A(medium).funscript', 'A(medium).pitch.funscript', 'B.mp4',
+                 'B.funscript', 'B(soothing).funscript')
+        self.month('A', '2026/3')
+        self.month('B', '2026/5')
+        r = self.tidy()
+        self.assertEqual(self.names('2026', '3', 'A'), ['A(medium).funscript', 'A(medium).pitch.funscript', 'A.mp4'])
+        self.assertEqual(self.names('2026', '5', 'B'), ['B(soothing).funscript', 'B.funscript', 'B.mp4'])
+        self.assertFalse(os.path.exists(J(self.lib, 'Laffey2026.02')))
+        self.assertEqual((r['videos'], r['scripts']), (2, 4))
+        a, = library_db.find_files(self.root, cur_name='A.mp4')
+        self.assertEqual(a['folder'], J('_pixeldrain', '2026', '3', 'A'))
+
+    def test_collection_keeps_what_it_cannot_place(self):
+        self.put('Coll', 'A.mp4', 'B.mp4', 'notes.txt')
+        self.month('A', '2026/3')
+        self.month('B', '2026/5')
+        self.tidy()
+        self.assertEqual(self.names('Coll'), ['notes.txt'])
+
+    def test_video_the_zip_has_no_month_for_waits_in_current(self):
+        self.put('Free One', 'Free One.mp4')
+        self.tidy()
+        self.assertEqual(self.names('current', 'Free One'), ['Free One.mp4'])
+
+    def test_current_video_moves_out_once_the_zip_files_it(self):
+        self.put(J('current', 'Vid'), 'Vid.mp4', 'Vid.funscript')
+        self.tidy()
+        self.assertTrue(os.path.isdir(J(self.lib, 'current', 'Vid')))
+        self.month('Vid', '2026/6')
+        self.tidy()
+        self.assertEqual(self.names('2026', '6', 'Vid'), ['Vid.funscript', 'Vid.mp4'])
+        self.assertFalse(os.path.exists(J(self.lib, 'current', 'Vid')))
+
+    def test_second_run_changes_nothing(self):
+        self.put('Vid', 'Vid.mp4')
+        self.put('Coll', 'A.mp4', 'B.mp4')
+        self.month('Vid', '2026/4')
+        self.month('A', '2026/3')
+        self.tidy()
+        r = self.tidy()
+        self.assertEqual((r['folders'], r['moves'], r['notes']), (0, [], []))
+
+    def test_package_in_one_of_several_months_stays_put(self):
+        self.put(J('2026', '10', 'Vid'), 'Vid.mp4')
+        self.month('Vid', '2026/2', '2026/10')
+        r = self.tidy()
+        self.assertEqual(r['moves'], [])
+
+    def test_package_in_a_month_the_zip_no_longer_lists_moves_to_the_earliest_listed(self):
+        self.put(J('2026', '10', 'Vid'), 'Vid.mp4')
+        self.month('Vid', '2026/11')
+        self.tidy()
+        self.assertEqual(self.names('2026', '11', 'Vid'), ['Vid.mp4'])
+
+    def test_month_folder_package_the_zip_does_not_know_is_left_alone(self):
+        self.put(J('2025', '1', 'Old'), 'Old.mp4')
+        r = self.tidy()
+        self.assertEqual(r['moves'], [])
+
+    def test_manual_folder_is_never_moved(self):
+        self.put('Mine', 'Mine.mp4', '.manual')
+        self.month('Mine', '2026/4')
+        r = self.tidy()
+        self.assertTrue(os.path.isfile(J(self.lib, 'Mine', 'Mine.mp4')))
+        self.assertTrue(any('.manual' in n for n in r['notes']))
+
+    def test_taken_target_is_left_and_reported(self):
+        self.put('Vid', 'Vid.mp4')
+        self.put(J('2026', '4', 'Vid'), 'Vid.funscript')
+        self.month('Vid', '2026/4')
+        r = self.tidy()
+        self.assertTrue(os.path.isfile(J(self.lib, 'Vid', 'Vid.mp4')))
+        self.assertTrue(any('taken' in n for n in r['notes']))
+
+    def test_dry_run_moves_nothing_but_says_what_it_would(self):
+        self.put('Vid', 'Vid.mp4')
+        self.month('Vid', '2026/4')
+        r = self.tidy(dry=True)
+        self.assertTrue(os.path.isdir(J(self.lib, 'Vid')))
+        self.assertEqual(r['moves'], [f'Vid -> {J("2026", "4", "Vid")}'])
+
+    def test_compressor_checkpoint_follows_the_video(self):
+        self.put('Vid', 'Vid.mp4')
+        with library_db.db(self.root, write=True) as con:
+            con.execute('CREATE TABLE av1compressor_verify_checkpoint (enc TEXT PRIMARY KEY, enc_stamp TEXT, '
+                        'orig_stamp TEXT, data BLOB, updated_at TEXT)')
+            con.execute("INSERT INTO av1compressor_verify_checkpoint VALUES (?, '', '', x'00', '')",
+                        (J('_pixeldrain', 'Vid', 'Vid.mp4'),))
+        self.month('Vid', '2026/4')
+        self.tidy()
+        with library_db.db(self.root) as con:
+            enc = [r[0] for r in con.execute('SELECT enc FROM av1compressor_verify_checkpoint')]
+        self.assertEqual(enc, [J('_pixeldrain', '2026', '4', 'Vid', 'Vid.mp4')])
+
+    def test_undo_puts_files_back_and_the_next_tidy_repairs_the_database(self):
+        self.put('Vid', 'Vid.mp4')
+        self.put('Coll', 'A.mp4', 'B.mp4')
+        self.month('Vid', '2026/4')
+        self.month('A', '2026/3')
+        self.tidy()
+        for e in reversed(action_log.read_last(self.base, journal='t')['entries']):
+            self.assertEqual(e['op'], 'rename')
+            undo_last_action._undo_rename(e)
+        self.assertTrue(os.path.isfile(J(self.lib, 'Vid', 'Vid.mp4')))
+        self.assertTrue(os.path.isfile(J(self.lib, 'Coll', 'A.mp4')))
+        row, = library_db.find_files(self.root, cur_name='Vid.mp4')
+        self.assertEqual(row['folder'], J('_pixeldrain', '2026', '4', 'Vid'))      # database was not rolled back
+        self.assertEqual(layout.reconcile_db(self.root, self.lib, lambda f: f.endswith('.mp4')), 3)
+        row, = library_db.find_files(self.root, cur_name='Vid.mp4')
+        self.assertEqual(row['folder'], J('_pixeldrain', 'Vid'))
+
+    def test_reconcile_leaves_a_video_found_in_two_places_alone(self):
+        self.put('X', 'Same.mp4')
+        self.put('Y', 'Same.mp4', db=False)
+        with library_db.db(self.root, write=True) as con:
+            con.execute("UPDATE files SET folder=? WHERE cur_name='Same.mp4'", (J('_pixeldrain', 'Gone'),))
+        self.assertEqual(layout.reconcile_db(self.root, self.lib, lambda f: f.endswith('.mp4')), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

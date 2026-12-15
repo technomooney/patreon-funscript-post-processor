@@ -113,14 +113,6 @@ class ImportTests(unittest.TestCase):
         finally:
             action_log.finish()
 
-    def run_import_at(self, root):
-        action_log.start('t', self.base, journal='t')
-        try:
-            return bz.import_zip(self.base, self.lib, self.zip, self.ledger, lambda: None, pa, say=lambda *_: None,
-                                 root=root)
-        finally:
-            action_log.finish()
-
     def names(self, folder):
         return sorted(os.listdir(os.path.join(self.lib, folder)))
 
@@ -148,28 +140,11 @@ class ImportTests(unittest.TestCase):
         self.run_import()
         self.assertEqual(self.names(os.path.join('current', 'Free One')), ['Free One.funscript'])
 
-    def test_video_waiting_in_current_moves_to_its_month_when_the_zip_files_it(self):
-        import library_db
-        root = library_db.use_root(self.base)
-        self.package(os.path.join('current', 'Vid'), {'Vid.mp4': b'av1'})
-        library_db.add_file(root, 't', folder=os.path.join('_pixeldrain', 'current', 'Vid'), orig_name='Vid.mp4',
-                            cur_name='Vid.mp4', state='compressed')
-        self.make_zip({'2026/5/Vid/(medium)/Vid.funscript': script(A)})
-        r = self.run_import_at(root)
-        target = os.path.join('2026', '5', 'Vid')
-        self.assertEqual(self.names(target), ['Vid(medium).funscript', 'Vid.mp4'])
-        self.assertFalse(os.path.exists(os.path.join(self.lib, 'current', 'Vid')))
-        self.assertEqual(r['new_folders'], 0)
-        rows = library_db.find_files(root, cur_name='Vid.mp4')
-        self.assertEqual([x['folder'] for x in rows], [os.path.join('_pixeldrain', target)])
-        self.assertEqual(rows[0]['state'], 'compressed')
-
-    def test_dry_run_does_not_move_anything_out_of_current(self):
-        self.package(os.path.join('current', 'Vid'), {'Vid.mp4': b'x'})
-        self.make_zip({'2026/5/Vid/(medium)/Vid.funscript': script(A)})
-        self.run_import(dry=True)
-        self.assertTrue(os.path.isdir(os.path.join(self.lib, 'current', 'Vid')))
-        self.assertFalse(os.path.exists(os.path.join(self.lib, '2026')))
+    def test_months_the_zip_files_videos_under_are_remembered_in_the_ledger(self):
+        self.make_zip({'2026/10/Vid/(medium)/Vid.funscript': script(A), '2026/2/Vid/(medium)/Vid.funscript': script(A),
+                       '2026/3/Other/Other.funscript': script(B)})
+        self.run_import()
+        self.assertEqual(self.ledger['months'], {bz.norm('Vid'): ['2026/2', '2026/10'], bz.norm('Other'): ['2026/3']})
 
     def test_video_is_never_touched_and_compressed_one_stays(self):
         d = self.package('Vid', {'Vid.mp4': b'AV1 BYTES', 'Vid(medium).funscript': script(A)})

@@ -1,10 +1,15 @@
-"""Funscript-bot zip + public MEGA folder -> one flat package folder per video, a little at a time.
+"""Funscript-bot zip + public MEGA folder -> one package folder per video in the bot's year/month layout, a little at a time.
 
 Pize now serves scripts through a Discord bot (one zip, laid out year/month/<video>/<variant>/...) and videos through a
-public MEGA folder of password-protected .7z files. This brings both into the existing library layout
+public MEGA folder of password-protected .7z files. This brings both into the library, and keeps the whole library in
+one layout every run (pize_layout.py; this creator's _pixeldrain folder only):
 
-    <creator>/_pixeldrain/<video name>/<video name>.mp4
-    <creator>/_pixeldrain/<video name>/<video name>(exciting).funscript, <video name>(exciting).pitch.funscript, ...
+    <creator>/_pixeldrain/<year>/<month>/<video name>/<video name>.mp4
+    <creator>/_pixeldrain/<year>/<month>/<video name>/<video name>(exciting).funscript, ...(exciting).pitch.funscript
+    <creator>/_pixeldrain/current/<video name>/     a video the bot zip has not filed under a month yet
+
+The month is the bot zip's to give (remembered in the ledger); the last step of each run moves every package that is not
+where that puts it -- the library as it was, videos fetched from Mega before their scripts exist, a video the zip moved.
 
 and keeps a ledger so a later run only handles what was added: the zip is read without extracting it and entries already
 imported are skipped (the bot's copies are jittered by a few ms, so identity is by CRC or action-count/length, not bytes);
@@ -28,13 +33,15 @@ import action_log
 import bot_zip_import as bz
 import folder_log
 import mega_video_sync as mvs
+import pize_layout as layout
 from creator_scripts import pixeldrain_archives as pa
 
 SCRIPT_ID = mvs.SCRIPT_ID
 MENU_LABEL = 'Funscript bot zip + Mega videos -> library'
 MENU_DESCRIPTION = (
-    'Merges the bot\'s script zip and the new videos of the Mega folder into _pixeldrain/<video>/, only what is new\n'
-    'since last time. Tags = the bot\'s folder names; bot scripts replace old copies (old ones to .trash); identical\n'
+    'Merges the bot\'s script zip and the new videos of the Mega folder into _pixeldrain/<year>/<month>/<video>/ (current/\n'
+    'until the zip files a video), only what is new since last time, and tidies the rest of the library into that layout.\n'
+    'Tags = the bot\'s folder names; bot scripts replace old copies (old ones to .trash); identical\n'
     'variants merge into the first; videos you already have (compressed or not) are never fetched again.'
 )
 
@@ -102,6 +109,29 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
     return r
 
 
+def _tidy_layout(base_path, lib, root, ledger, interactive, report):
+    """Put every package where the layout says (see pize_layout) -- the old library on the first run, later whatever
+    arrived in current/ that the zip has since filed. Asks first when run from the menu."""
+    pre = layout.tidy(base_path, lib, root, ledger, pa, dry_run=True)
+    for n in pre['notes']:
+        print(f'  note: {n}')
+    if not pre['moves']:
+        print(f'  every package is already where the layout puts it ({pre["fine"]} folders).')
+    else:
+        print(f'  {len(pre["moves"])} move(s): {pre["videos"]} video(s) and {pre["scripts"]} script(s) go to '
+              f'<year>/<month>/<video>/ (current/ when the bot zip has not filed them), {pre["fine"]} already fine:')
+        for line in pre['moves'][:8]:
+            print(f'    {line}')
+        if len(pre['moves']) > 8:
+            print(f'    ... and {len(pre["moves"]) - 8} more')
+        if interactive and input('  Move them now? (y/n, default y): ').strip().lower() == 'n':
+            return
+    r = layout.tidy(base_path, lib, root, ledger, pa)
+    report.append(f'LAYOUT: {len(r["moves"])} move(s), {r["fine"]} already fine')
+    report += [f'  moved: {m}' for m in r['moves']]
+    report += [f'  note: {n}' for n in r['notes']]
+
+
 def _choose_interactively(pl: dict) -> list[dict]:
     cands = pl['candidates']
     total = sum(c['size'] for c in cands)
@@ -160,11 +190,6 @@ def run(base_path: str, options: dict | None = None) -> None:
     link = options['mega_link'] if 'mega_link' in options else (
         _ask('Mega folder link (Enter = skip videos)', st.get('mega_link', '')) if interactive else '')
     do_mega = bool(link) and options.get('mega', True)
-    if not src and not do_mega:
-        print('Nothing to do.')
-        if had:
-            os.remove(snapshot)
-        return
     if src and not src.lower().startswith('http'):
         st['zip'] = src
     if link:
@@ -200,6 +225,9 @@ def run(base_path: str, options: dict | None = None) -> None:
             report += [f'  failed: {p}' for p in r['failed']]
             report += [f'  note: {n}' for n in r['notes']]
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
+        if options.get('organize', True):
+            print('\n== Library layout ==')
+            _tidy_layout(base_path, lib, root, ledger, interactive, report)
     finally:
         save()
         if action_log.has_entries():

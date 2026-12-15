@@ -165,11 +165,6 @@ class LibIndex:
         """True when a video of exactly this name (strict key) is in some package."""
         return skey(stem) in self.video_keys
 
-    def refresh(self, old: str, new: str) -> None:
-        """A package folder moved from *old* to *new*: point every name that led to it at the new place."""
-        self.by_package = {k: (new if v == old else v) for k, v in self.by_package.items()}
-        self.by_video = {k: ((new, s) if f == old else (f, s)) for k, (f, s) in self.by_video.items()}
-
     def add_video(self, stem: str, folder: str) -> None:
         self.video_keys.add(skey(stem))
         self.by_video.setdefault(norm(stem), (folder, stem))
@@ -240,8 +235,9 @@ def fingerprint(data: bytes) -> str | None:
 # ---------------------------------------------------------------------------
 
 def new_ledger() -> dict:
-    """scripts: zip entry -> what was placed; mega: node handle -> outcome; settings: remembered zip/link."""
-    return {'scripts': {}, 'mega': {}, 'settings': {}}
+    """scripts: zip entry -> what was placed; mega: node handle -> outcome; settings: remembered zip/link;
+    months: video name key (norm) -> the year/month folders the zip files it under, earliest first."""
+    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}}
 
 
 def load_ledger(path: str) -> dict:
@@ -288,6 +284,27 @@ def download_zip(url: str, dest: str, say=print) -> str:
 # ---------------------------------------------------------------------------
 # The import itself
 # ---------------------------------------------------------------------------
+
+def record_months(zip_path: str, ledger: dict) -> int:
+    """Remember which year/month the zip files every video under (pize_layout puts the video folders there).
+    Returns how many videos' months changed."""
+    seen: dict[str, set[str]] = {}
+    with zipfile.ZipFile(zip_path) as zf:
+        for name in zf.namelist():
+            parsed = parse_entry(name)
+            if parsed and parsed['month']:
+                seen.setdefault(norm(parsed['stem']), set()).add(parsed['month'])
+    changed = 0
+    for key, months in seen.items():
+        def order(m):
+            y, _, mo = m.partition('/')
+            return int(y), int(mo) if mo.isdigit() else 99
+        new = sorted(months, key=order)
+        if ledger['months'].get(key) != new:
+            ledger['months'][key] = new
+            changed += 1
+    return changed
+
 
 def plan(zip_path: str, ledger: dict) -> dict:
     """Classify every zip entry against the ledger without touching the library.
@@ -409,53 +426,14 @@ def _place_sets(pa, base_path: str, folder: str, file_stem: str, sets: dict, not
     return added, replaced, merged
 
 
-# Tables other tools key by a path under the library root, and the column that holds it. A table that does not exist
-# yet (its tool never ran here) has nothing to move. (library_db.py is a shared copy kept identical to the AV1
-# compressor's, so this lives here.)
-_PATH_TABLES = (('av1compressor_verify_checkpoint', 'enc'), ('av1compressor_verify_large', 'enc'))
-
-
-def move_folder_in_db(root: str, old_rel: str, new_rel: str, updated_by: str) -> int:
-    """Follow a folder moved on disk (old_rel -> new_rel, relative to *root*): its files and runs rows, and every
-    compressor checkpoint of a file under it, now point at the new place. Returns the files rows moved."""
-    import library_db
-    prefix = old_rel + os.sep
-    with library_db.db(root, write=True) as con:
-        n = con.execute('UPDATE files SET folder=?, updated_by=?, updated_at=? WHERE folder=?',
-                        (new_rel, updated_by, library_db._now(), old_rel)).rowcount
-        con.execute('UPDATE runs SET folder=? WHERE folder=?', (new_rel, old_rel))
-        have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table, col in _PATH_TABLES:
-            if table in have:
-                con.execute(f'UPDATE {table} SET {col}=? || substr({col}, ?) WHERE substr({col}, 1, ?)=?',
-                            (new_rel + os.sep, len(prefix) + 1, len(prefix), prefix))
-    return n
-
-
-def _relocate(base_path: str, lib: str, root: str | None, old: str, new: str, notes: list[str]) -> str:
-    """Move a package folder from *old* to *new* (relative to *lib*), journaled so undo moves it back, and follow it in
-    the library database. Returns the folder the package is in afterwards."""
-    import action_log
-    import library_db
-    src, dst = os.path.join(lib, old), os.path.join(lib, new)
-    if os.path.exists(dst):
-        notes.append(f'{old}: cannot move to {new} -- that folder exists; left in place')
-        return old
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    os.rename(src, dst)
-    action_log.record('rename', old_path=src, new_path=dst)
-    if root:
-        move_folder_in_db(root, library_db.rel_folder(root, src), library_db.rel_folder(root, dst), 'pize_bot_mega_sync')
-    notes.append(f'{old} -> {new} (the zip has filed it)')
-    return new
-
-
 def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, pa, dry_run: bool = False,
-               say=print, root: str | None = None) -> dict:
+               say=print) -> dict:
     """Place every script of *zip_path* that the ledger has not seen. *pa* is the pixeldrain_archives module (its
     place_scripts does the placing); *save*() persists the ledger after each video so Ctrl+C loses nothing.
     Returns counts plus 'notes' (things worth reading)."""
     import downloadContent as dc
+    if record_months(zip_path, ledger) and not dry_run:
+        save()
     p = plan(zip_path, ledger)
     res = {'videos': len(p['new']), 'entries': sum(len(v) for v in p['new'].values()), 'unchanged': p['unchanged'],
            'changed': p['changed'], 'ignored': p['ignored'], 'new_folders': 0, 'existing_folders': 0,
@@ -472,14 +450,6 @@ def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, pa, 
             month = next((parsed['month'] for _, parsed in items if parsed['month']), None)
             folder_name = found[0] if found else month_folder(month, stem)
             file_stem = (found[1] if found and found[1] else None) or stem
-            if found and month and folder_name.split(os.sep)[0] == CURRENT:
-                target = month_folder(month, os.path.basename(folder_name))
-                if dry_run:
-                    res['notes'].append(f'{folder_name} would move to {target}')
-                else:
-                    moved = _relocate(base_path, lib, root, folder_name, target, res['notes'])
-                    idx.refresh(folder_name, moved)
-                    folder_name = moved
             folder = os.path.join(lib, folder_name)
             res['existing_folders' if found else 'new_folders'] += 1
             if os.path.exists(os.path.join(folder, '.manual')):
