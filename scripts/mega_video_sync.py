@@ -28,6 +28,7 @@ from pathlib import Path
 import action_log
 import bot_zip_import as bz
 import library_db
+import mega_match as mm
 import mega_public
 
 SCRIPT_ID = 'pize_bot_mega_sync'
@@ -64,9 +65,16 @@ def bz_video_exts() -> tuple[str, ...]:
     return tuple(dc._VIDEO_EXTENSIONS)
 
 
-def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str]) -> dict:
-    """Sort the folder's files into settled / already in the library / candidates to download."""
-    out = {'candidates': [], 'present': 0, 'settled': 0, 'unreadable': 0, 'not_archives': 0, 'same_name': []}
+def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str], matches: dict | None = None,
+         vids: list[dict] | None = None) -> dict:
+    """Sort the folder's files into settled / already in the library / candidates to download. *matches* is
+    mega_match.match() of the folder against the library's videos (*vids*): a matched file is present, however the
+    library's copy is named or compressed."""
+    out = {'candidates': [], 'present': 0, 'settled': 0, 'unreadable': 0, 'not_archives': 0, 'same_name': [],
+           'trimmed': [], 'unmatched_videos': []}
+    pairs = (matches or {}).get('pairs', {})
+    if matches:
+        out['unmatched_videos'] = [f"{vids[i]['folder']}/{vids[i]['file']}" for i in matches['unmatched_videos']]
     seen: dict[str, dict] = {}
     for r in sorted((r for r in rows if r['is_file']), key=lambda r: r['path']):
         if not r['name'].lower().endswith(ARCHIVE_EXTS):
@@ -79,10 +87,16 @@ def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str]) -> d
             out['settled'] += 1
             continue
         stem = stem_of(r['name'])
-        if bz.skey(stem) in known or idx.has_video(stem):
+        pair = pairs.get(r['handle'])
+        if pair or bz.skey(stem) in known or idx.has_video(stem):
             out['present'] += 1
-            ledger['mega'][r['handle']] = {'name': r['name'], 'size': r['size'], 'status': 'present',
-                                           'at': _now(), 'path': r['path']}
+            entry = {'name': r['name'], 'size': r['size'], 'status': 'present', 'at': _now(), 'path': r['path']}
+            if pair:
+                have = f"{vids[pair['video']]['folder']}/{vids[pair['video']]['file']}"
+                entry.update(matched=have, how=pair['how'])
+                if pair['how'] == 'trimmed':
+                    out['trimmed'].append((have, r['path']))
+            ledger['mega'][r['handle']] = entry
             continue
         k = bz.skey(stem)
         if k in seen and r['name'] != '?':
@@ -140,10 +154,10 @@ def _walk(root_dir: str) -> list[str]:
 
 
 def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracted: str, archive_stem: str,
-                 known: set[str], notes: list[str]) -> list[str]:
-    """Move the videos found in *extracted* beside their scripts. A video whose scripts the bot zip has not filed
-    yet gets current/<name>/ -- the zip owns the year/month, and bot_zip_import moves the folder there once it files
-    the video. Never overwrites, never touches a video the library already has. Returns the package-relative paths
+                 known: set[str], notes: list[str], month: str | None = None) -> list[str]:
+    """Move the videos found in *extracted* beside their scripts. A video with no package yet gets
+    <year>/<month>/<name>/ -- *month* ('year/month') is the one in its Mega path -- or current/<name>/ when the path
+    has none. Never overwrites, never touches a video the library already has. Returns the package-relative paths
     placed."""
     import downloadContent as dc
     vids = sorted(p for p in _walk(extracted) if dc._is_video_filename(os.path.basename(p)))
@@ -156,7 +170,7 @@ def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracte
             continue
         single = len(vids) == 1
         found = by_archive or by_video
-        folder_name = found[0] if found else bz.month_folder(None, archive_stem if single else vstem)
+        folder_name = found[0] if found else bz.month_folder(month, archive_stem if single else vstem)
         file_stem = archive_stem if (single and by_archive) else vstem
         folder = os.path.join(lib, folder_name)
         dst = os.path.join(folder, bz.clean_filename(file_stem) + ext)
@@ -190,7 +204,11 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
     os.makedirs(lib, exist_ok=True)
     idx = bz.LibIndex(lib, dc._is_video_filename)
     known = known_video_names(root)
-    pl = plan(rows, ledger, idx, known)
+    archives = [r for r in rows if r['is_file'] and r['name'].lower().endswith(ARCHIVE_EXTS)]
+    vids = mm.library_videos(root, lib, dc._is_video_filename)
+    matches = mm.match(archives, vids)
+    ledger['mega_months'] = mm.months_by_name(archives, vids, matches)
+    pl = plan(rows, ledger, idx, known, matches, vids)
     save()
     res = {'plan': pl, 'chosen': 0, 'placed': [], 'locked': [], 'failed': [], 'notes': [], 'stopped': None}
     if dry_run:
@@ -231,7 +249,8 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
                 say('  no known password opens it -- kept in .pending-mega, retried next run')
                 save()
                 continue
-            placed = place_videos(base_path, lib, root, idx, out_dir, c['stem'], known, res['notes'])
+            placed = place_videos(base_path, lib, root, idx, out_dir, c['stem'], known, res['notes'],
+                                 mm.path_month(c['path']))
             if led.get('archive') and os.path.isfile(led['archive']):
                 os.remove(led['archive'])
             ledger['mega'][c['handle']] = {'name': c['name'], 'size': c['size'], 'status': 'done' if placed else 'empty',

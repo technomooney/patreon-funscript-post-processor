@@ -57,6 +57,13 @@ class LayoutTests(unittest.TestCase):
     def names(self, *parts):
         return sorted(os.listdir(J(self.lib, *parts)))
 
+    def test_the_mega_month_wins_over_the_zip_month(self):
+        self.put('Vid', 'Vid.mp4')
+        self.month('Vid', '2026/9')
+        self.ledger['mega_months'][bz.norm('Vid')] = ['2026/4']
+        self.tidy()
+        self.assertEqual(self.names('2026', '4', 'Vid'), ['Vid.mp4'])
+
     def test_flat_single_video_folder_moves_to_its_month_database_follows(self):
         self.put('Vid', 'Vid.mp4', 'Vid(medium).funscript', '.manifest-like.txt')
         self.month('Vid', '2026/4')

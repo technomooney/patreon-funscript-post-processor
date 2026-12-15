@@ -108,6 +108,25 @@ class MegaVideoSyncTests(unittest.TestCase):
         r = self.sync([row('h1', 'R/Wardrobe/2026/?/changfeng (1).7z')], inner='inner video')
         self.assertEqual(r['placed'], [os.path.join('current', 'changfeng (1)', 'inner video.mp4')])
 
+    def test_library_video_named_with_words_taken_out_is_present_not_downloaded(self):
+        self.package('Iwara - Loli Dance [abc123]', {'Iwara - Loli Dance [abc123].mp4': b'av1'})
+        r = self.sync([row('h1', 'R/T/2026/3/Iwara - Dance [abc123].7z')])
+        self.assertEqual((self.downloads, r['plan']['present'], r['plan']['candidates']), ([], 1, []))
+        self.assertEqual(self.ledger['mega']['h1']['how'], 'trimmed')
+        self.assertEqual(r['plan']['trimmed'], [('Iwara - Loli Dance [abc123]/Iwara - Loli Dance [abc123].mp4',
+                                                 'R/T/2026/3/Iwara - Dance [abc123].7z')])
+
+    def test_a_different_video_with_a_similar_name_is_still_downloaded(self):
+        self.package('AVersionHelpFromNeru', {'AVersionHelpFromNeru.mp4': b'x'})
+        r = self.sync([row('h1', 'R/T/2026/3/BVersionHelpFromNeru2.7z')])
+        self.assertEqual(len(r['plan']['candidates']), 1)
+        self.assertEqual(r['plan']['unmatched_videos'], ['AVersionHelpFromNeru/AVersionHelpFromNeru.mp4'])
+
+    def test_months_come_from_the_mega_paths_for_matched_and_new_videos(self):
+        self.package('Have', {'Have.mp4': b'x'})
+        self.sync([row('h1', 'R/T/2026/3/Have.7z'), row('h2', 'R/T/2026/5/New.7z')], dry=True)
+        self.assertEqual(self.ledger['mega_months'], {bz.norm('Have'): ['2026/3'], bz.norm('New'): ['2026/5']})
+
     def test_second_run_downloads_nothing(self):
         rows = [row('h1', 'R/T/2026/3/Vid.7z')]
         self.sync(rows)
@@ -134,7 +153,7 @@ class MegaVideoSyncTests(unittest.TestCase):
         self.passwords_fail = set()
         r = self.sync(rows, inner='Vid')
         self.assertEqual(self.downloads, [])
-        self.assertEqual(r['placed'], [os.path.join('current', 'Vid', 'Vid.mp4')])
+        self.assertEqual(r['placed'], [os.path.join('2026', '3', 'Vid', 'Vid.mp4')])
         self.assertFalse(os.path.exists(os.path.join(self.lib, '.pending-mega')))
 
     def test_rate_limit_stops_the_run_and_keeps_what_finished(self):
@@ -144,7 +163,7 @@ class MegaVideoSyncTests(unittest.TestCase):
             return self.fake_download(url, dest)
         r = self.sync([row('h1', 'R/T/2026/1/A.7z'), row('h2', 'R/T/2026/1/B.7z'), row('h3', 'R/T/2026/1/C.7z')],
                       download=dl, inner='A')
-        self.assertEqual(r['placed'], [os.path.join('current', 'A', 'A.mp4')])
+        self.assertEqual(r['placed'], [os.path.join('2026', '1', 'A', 'A.mp4')])
         self.assertIn('rate limited', r['stopped'])
         self.assertEqual(self.ledger['mega']['h1']['status'], 'done')
         self.assertNotIn('h3', self.ledger['mega'])

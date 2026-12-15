@@ -39,11 +39,19 @@ def month_of(rel: str) -> str | None:
     return None
 
 
-def target_for(rel: str, key: str, name: str, months: dict[str, list[str]]) -> str:
+def months_for(months: dict, key: str) -> list[str]:
+    """The months known for a video name: from the Mega folder first (the videos come from there), then the zip."""
+    k = bz.norm(key)
+    out = list(months['mega'].get(k, []))
+    out += [m for m in months['zip'].get(k, []) if m not in out]
+    return out
+
+
+def target_for(rel: str, key: str, name: str, months: dict) -> str:
     """Where the package at *rel* belongs. *key* is what the zip knows it by, *name* the folder's own name there.
     A month the zip gave for it wins (the earliest if it lists several, but a package already in one of them stays);
     a package already in some year/month folder the zip no longer knows stays; everything else waits in current/."""
-    known = months.get(bz.norm(key), [])
+    known = months_for(months, key)
     here = month_of(rel)
     if here in known:
         return bz.month_folder(here, name)
@@ -93,7 +101,7 @@ def plan(lib: str, ledger: dict, is_video) -> dict:
     {'kind': 'folder', 'src', 'dst'} (the whole package folder is renamed) or
     {'kind': 'files', 'src', 'items': [(video file name, dst folder)]} (a collection folder gives up one video, and
     its scripts, at a time)."""
-    months = ledger['months']
+    months = {'mega': ledger['mega_months'], 'zip': ledger['months']}
     moves, notes, claimed, fine = [], [], set(), 0
     packages = scan(lib, is_video)
     for rel, info in sorted(packages.items()):
@@ -104,7 +112,7 @@ def plan(lib: str, ledger: dict, is_video) -> dict:
         if len(vids) <= 1:
             key = Path(vids[0]).stem if vids else os.path.basename(rel)
             dst = target_for(rel, key, bz.clean_filename(key), months)
-            if not vids and bz.norm(key) not in months:
+            if not vids and not months_for(months, key):
                 dst = rel           # scripts only and the zip does not know them: nothing says where they belong
             if dst == rel:
                 fine += 1
