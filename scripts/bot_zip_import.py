@@ -60,6 +60,12 @@ def tag_key(tag: str) -> str:
     return ' '.join(t.split()).casefold()
 
 
+def skey(name: str) -> str:
+    """Strict name key: width/case folded, invisible characters dropped, whitespace collapsed -- punctuation KEPT, so
+    'ホシノ' and 'ホシノ＋' stay two videos. Used wherever a wrong match means a video is not fetched or is dropped."""
+    return ' '.join(_strip_invisible(name).casefold().split())
+
+
 def norm(name: str) -> str:
     """Name for matching a video across spellings: full-width folded, invisible characters and punctuation dropped."""
     return re.sub(r'[\W_]+', '', _strip_invisible(name).casefold())
@@ -112,6 +118,7 @@ class LibIndex:
         self._is_video = is_video
         self.by_package: dict[str, str] = {}
         self.by_video: dict[str, tuple[str, str]] = {}
+        self.video_keys: set[str] = set()
         if not os.path.isdir(lib):
             return
         for d in sorted(os.listdir(lib)):
@@ -122,6 +129,7 @@ class LibIndex:
             for f in sorted(os.listdir(full)):
                 if self._is_video(f):
                     self.by_video.setdefault(norm(Path(f).stem), (d, Path(f).stem))
+                    self.video_keys.add(skey(Path(f).stem))
 
     def find(self, stem: str) -> tuple[str, str | None] | None:
         """(package folder, the stem of the video already there or None) for a script stem, or None if new."""
@@ -132,6 +140,14 @@ class LibIndex:
         if k in self.by_package:
             return self.by_package[k], None
         return None
+
+    def has_video(self, stem: str) -> bool:
+        """True when a video of exactly this name (strict key) is in some package."""
+        return skey(stem) in self.video_keys
+
+    def add_video(self, stem: str, folder: str) -> None:
+        self.video_keys.add(skey(stem))
+        self.by_video.setdefault(norm(stem), (folder, stem))
 
     def add(self, stem: str, folder: str) -> None:
         self.by_package.setdefault(norm(stem), folder)

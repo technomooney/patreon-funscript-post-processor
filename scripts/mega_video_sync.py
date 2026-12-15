@@ -1,5 +1,9 @@
 """Bring the videos of a creator's public MEGA folder into the package library, only the ones that are new.
 
+Downloads go through downloadContent.download_mega, i.e. through the user's logged-in MEGAcmd session (account
+transfer quota, the project's shared rate-limit cooldown) -- not anonymously. The only anonymous call is the single
+folder listing, which is metadata and uses no transfer quota.
+
 The folder is a tree of password-protected .7z files, one video each (tier / year / month / <name>.7z). A run:
 
   1. lists the folder once (mega_public, no login change),
@@ -51,7 +55,7 @@ def known_video_names(root: str) -> set[str]:
     for row in library_db.find_files(root):
         for n in (row.get('orig_name'), row.get('cur_name')):
             if n and os.path.splitext(n)[1].lower() in bz_video_exts():
-                out.add(bz.norm(stem_of(n)))
+                out.add(bz.skey(stem_of(n)))
     return out
 
 
@@ -75,13 +79,12 @@ def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str]) -> d
             out['settled'] += 1
             continue
         stem = stem_of(r['name'])
-        found = idx.find(stem)
-        if bz.norm(stem) in known or (found and found[1] is not None):
+        if bz.skey(stem) in known or idx.has_video(stem):
             out['present'] += 1
             ledger['mega'][r['handle']] = {'name': r['name'], 'size': r['size'], 'status': 'present',
                                            'at': _now(), 'path': r['path']}
             continue
-        k = bz.norm(stem)
+        k = bz.skey(stem)
         if k in seen and r['name'] != '?':
             out['same_name'].append((r['path'], seen[k]['path']))
             continue
@@ -146,7 +149,7 @@ def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracte
     for v in vids:
         vstem, ext = os.path.splitext(os.path.basename(v))
         by_archive, by_video = idx.find(archive_stem), idx.find(vstem)
-        if bz.norm(vstem) in known or (by_video and by_video[1] is not None):
+        if bz.skey(vstem) in known or idx.has_video(vstem):
             notes.append(f'{archive_stem}: its video "{vstem}" is already in the library -- not placed')
             continue
         single = len(vids) == 1
@@ -168,7 +171,7 @@ def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracte
         library_db.add_file(root, SCRIPT_ID, folder=library_db.rel_folder(root, folder), orig_name=os.path.basename(dst),
                             cur_name=os.path.basename(dst), orig_size=size, cur_size=size, state='downloaded')
         idx.add(file_stem, folder_name)
-        idx.by_video.setdefault(bz.norm(file_stem), (folder_name, file_stem))
+        idx.add_video(file_stem, folder_name)
         placed.append(os.path.relpath(dst, lib))
     return placed
 

@@ -88,6 +88,12 @@ class MegaVideoSyncTests(unittest.TestCase):
         self.assertEqual(r['plan']['present'], 3)
         self.assertEqual(self.downloads, [])
 
+    def test_names_differing_only_by_punctuation_are_different_videos(self):
+        self.package('Hoshino', {'[H] ホシノ.mp4': b'av1'})
+        r = self.sync([row('a', 'R/T/2026/6/[H] ホシノ.7z'), row('b', 'R/T/2026/6/[H] ホシノ＋.7z')], dry=True)
+        self.assertEqual([c['stem'] for c in r['plan']['candidates']], ['[H] ホシノ＋'])
+        self.assertEqual(r['plan']['same_name'], [])
+
     def test_new_video_lands_beside_its_scripts_named_after_the_archive(self):
         self.package('Vid', {'Vid(medium).funscript': b'{}'})            # scripts arrived first, no video yet
         r = self.sync([row('h1', 'R/Married/2026/3/Vid.7z')], inner='some other inner name')
