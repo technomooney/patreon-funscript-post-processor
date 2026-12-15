@@ -126,6 +126,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import action_log
+import external_log
 import markers
 import creator_config
 import collection_redownload_queue
@@ -225,7 +226,7 @@ def _variant_tag(archive_stem: str, base_name: str) -> str:
 def _run_7z(cmd: list[str], timeout: float | None = 120) -> subprocess.CompletedProcess:
     # stdin=DEVNULL is load-bearing: a wrong/missing password on an encrypted
     # archive would otherwise make 7z sit waiting on an interactive retry prompt.
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    return external_log.run(cmd, tool='7z', capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
 
 
 def _extract(archive_path: str, dest: str, password: str | None, timeout: float | None = 120) -> bool:

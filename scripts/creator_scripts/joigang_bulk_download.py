@@ -307,9 +307,11 @@ def _download_video(iframe_src: str, folder: str) -> bool:
         iframe_src,
     ]
     import subprocess
+
+    import external_log
     print('  [joigang] fetching video via yt-dlp...')
     try:
-        result = subprocess.run(cmd, timeout=3600)
+        result = external_log.run(cmd, tool='yt-dlp', timeout=3600)
         return result.returncode == 0
     except subprocess.TimeoutExpired:
         print('  [joigang] yt-dlp timed out after 1 hour')

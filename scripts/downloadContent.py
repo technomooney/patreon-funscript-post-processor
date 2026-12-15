@@ -41,6 +41,7 @@ import remote_cache_relay
 import run_stats
 import link_probe
 import link_probe_browser
+import external_log
 import mega_cooldown
 import browser_defaults
 import browser_session
@@ -1148,7 +1149,7 @@ def _fix_av_extension(path: str) -> str:
     cmd = [ffprobe, '-v', 'error', '-select_streams', 'v:0',
            '-show_entries', 'stream=codec_type', '-of', 'json', path]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        result = external_log.run(cmd, capture_output=True, text=True, timeout=30)
         data = json.loads(result.stdout)
         if data.get('streams'):
             new_path = path[:-len(ext)] + '.mp4'
@@ -1179,7 +1180,7 @@ def _video_quality(path_or_url: str, headers: dict[str, str] | None = None) -> d
     remote = path_or_url.startswith(('http://', 'https://'))
     try:
         with net_stats.timed_process(path_or_url if remote else 'local', 'ffprobe') as _run:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=_scaled_timeout(30) if remote else 30)
+            result = external_log.run(cmd, capture_output=True, text=True, timeout=_scaled_timeout(30) if remote else 30)
             _run.exit_code = result.returncode
         data = json.loads(result.stdout)
         out: dict = {}
@@ -1525,7 +1526,7 @@ def _remote_video_duration(url: str, headers: dict[str, str]) -> float | None:
             '-of', 'default=noprint_wrappers=1:nokey=1', url]
     try:
         with net_stats.timed_process(url, 'ffprobe') as _run:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=_DURATION_PROBE_TIMEOUT)
+            result = external_log.run(cmd, capture_output=True, text=True, timeout=_DURATION_PROBE_TIMEOUT)
             _run.exit_code = result.returncode
     except subprocess.TimeoutExpired:
         _duration_probe_note = f'ffprobe timed out after {_DURATION_PROBE_TIMEOUT}s'
@@ -1562,7 +1563,7 @@ def _stream_frame(url: str, headers: dict[str, str], timestamp: str) -> bytes | 
             '-vf', 'scale=32:32', 'pipe:1']
     try:
         with net_stats.timed_process(url, 'ffmpeg') as _run:
-            result = subprocess.run(cmd, capture_output=True, timeout=_scaled_timeout(60))
+            result = external_log.run(cmd, capture_output=True, timeout=_scaled_timeout(60))
             _run.exit_code = result.returncode
         if result.returncode == 0 and len(result.stdout) == 32 * 32:
             return result.stdout
@@ -4143,7 +4144,7 @@ def _iwara_ytdlp_metadata(ytdlp_prefix: list[str], url: str, auth_args: list[str
     no separate request needed for either."""
     cmd = [*ytdlp_prefix, *auth_args, '--no-warnings', '--no-playlist', '-j', url]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        result = external_log.run(cmd, capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
             return None
         return json.loads(result.stdout)
@@ -4734,8 +4735,8 @@ def _mega_ensure_login() -> bool:
 
     def _run_login(extra_args: list[str]) -> 'subprocess.CompletedProcess[str] | None':
         try:
-            return subprocess.run(
-                [mega_login, email, password] + extra_args,
+            return external_log.run(
+                [mega_login, email, password] + extra_args, tool='mega-login',
                 capture_output=True, text=True, timeout=15,
                 creationflags=_MEGA_WIN_FLAGS,
             )
@@ -5024,6 +5025,7 @@ class _MegaWorker:
             with net_stats.timed_process(job['link'], 'mega-get', _MEGA_RATE_LIMIT_EXIT, attribute=False) as _run:
                 result = _run_mega_get_polling(cmd, job['download_dir'])
                 _run.exit_code = result.returncode
+            external_log.record_result('mega-get', result, job['link'], note='background retry')
         except OSError as e:
             self._log(f'{job["basename"]}: OS error: {e}')
             self._results.put({'success': False, 'link': job['link'],
@@ -5180,8 +5182,8 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
         _set_status(f'  [mega.nz] downloading — timeout {_MEGA_TIMEOUT // 60} min...')
         try:
             with net_stats.timed_process(url, 'mega-get', _MEGA_RATE_LIMIT_EXIT) as _run:
-                result = subprocess.run(
-                    cmd,
+                result = external_log.run(
+                    cmd, tool='mega-get', target=url,
                     capture_output=True, text=True, timeout=_MEGA_TIMEOUT,
                     creationflags=_MEGA_WIN_FLAGS,
                 )
@@ -5782,7 +5784,7 @@ def _run_ytdlp_download(cmd: list[str], url: str) -> subprocess.CompletedProcess
     """Run a yt-dlp download with stderr captured (progress stays live on stdout), echo what it said, and on failure
     keep its own explanation of why for the report. This run is the only request made for the link."""
     with net_stats.timed_process(url, 'yt-dlp') as _run:
-        result = subprocess.run(cmd, timeout=3600, stderr=subprocess.PIPE, text=True)
+        result = external_log.run(cmd, timeout=3600, stderr=subprocess.PIPE, text=True)
         _run.exit_code = result.returncode
     if result.stderr:
         print(result.stderr, end='' if result.stderr.endswith('\n') else '\n', file=sys.stderr)
@@ -5805,7 +5807,7 @@ def _ytdlp_video_name(ytdlp_prefix: list[str], url: str) -> str | None:
     """
     cmd = [*ytdlp_prefix, '--no-warnings', '--no-playlist', '-j', url]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        result = external_log.run(cmd, capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
             return None
         return _ytdlp_name_from_metadata(json.loads(result.stdout))
@@ -6065,7 +6067,7 @@ def _video_duration(path: str) -> float | None:
     if ffprobe is None:
         return None
     try:
-        result = subprocess.run(
+        result = external_log.run(
             [ffprobe, '-v', 'error', '-show_entries', 'format=duration',
              '-of', 'default=noprint_wrappers=1:nokey=1', path],
             capture_output=True, text=True, timeout=30,
@@ -6123,7 +6125,7 @@ def _audio_fingerprint(path: str) -> list[int] | None:
     if fpcalc is None:
         return None
     try:
-        result = subprocess.run(
+        result = external_log.run(
             [fpcalc, '-raw', '-json', '-length', '120', path],
             capture_output=True, text=True, timeout=120,
         )
@@ -6166,7 +6168,7 @@ def _video_frame_hash(path: str, timestamp: str) -> bytes | None:
     if ffmpeg is None:
         return None
     try:
-        result = subprocess.run(
+        result = external_log.run(
             [ffmpeg, '-ss', timestamp, '-i', path,
              '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray',
              '-vf', 'scale=32:32', '-loglevel', 'error', 'pipe:1'],

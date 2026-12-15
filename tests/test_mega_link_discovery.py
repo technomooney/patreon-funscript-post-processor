@@ -164,5 +164,27 @@ class PickTests(unittest.TestCase):
         self.assertIn('no Mega folder link', mld.pick([], {}, self.lister({}), [], say=lambda *_: None)['why'])
 
 
+class RecordingTests(unittest.TestCase):
+    def test_every_listing_failure_and_verdict_is_written_to_the_external_log(self):
+        import tempfile
+        import external_log
+        tmp = tempfile.TemporaryDirectory()
+        old = os.environ.get('LIBRARY_TOOLS_HOME')
+        os.environ['LIBRARY_TOOLS_HOME'] = tmp.name
+        try:
+            answers = {A: mega_public.MegaRefused(-16, 'MEGA refused the folder listing (answer: -16)'), B: [f('d/readme.txt')]}
+            mld.pick([A, B], {}, lambda u: (_ for _ in ()).throw(answers[u]) if isinstance(answers[u], Exception) else answers[u],
+                     [], say=lambda *_: None)
+            con = external_log._connect()
+            rows = [dict(r) for r in con.execute('SELECT tool, outcome, exit_code, stderr, note, target FROM external_events ORDER BY id')]
+            con.close()
+        finally:
+            os.environ.pop('LIBRARY_TOOLS_HOME', None) if old is None else os.environ.__setitem__('LIBRARY_TOOLS_HOME', old)
+            tmp.cleanup()
+        self.assertEqual([(r['tool'], r['outcome'], r['exit_code']) for r in rows], [('mega-api', 'api_error', -16), ('mega-api', 'verdict', None)])
+        self.assertIn('-16', rows[0]['stderr'])
+        self.assertNotIn('keyA', repr(rows))
+
+
 if __name__ == '__main__':
     unittest.main()

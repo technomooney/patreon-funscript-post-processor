@@ -24,6 +24,7 @@ import re
 import time
 import urllib.error
 
+import external_log
 from creator_scripts.pize import mega_match as mm
 
 ARCHIVE_EXTS = ('.7z', '.zip', '.rar')
@@ -75,6 +76,20 @@ def judge(rows: list[dict], vids: list[dict]) -> tuple[str, str]:
     return 'foreign', f'{len(archives)} archive(s), but no year/month folders and none of the library\'s videos'
 
 
+def _recorded(list_folder):
+    """*list_folder* that writes every failure to external_log first (MEGA's own error number and words are the only
+    evidence of what happened to a link), then re-raises it."""
+    def call(url):
+        try:
+            return list_folder(url)
+        except Exception as e:      # noqa: BLE001 -- whatever it is, it is written down
+            code = getattr(e, 'code', None)
+            external_log.record('mega-api', 'api_error', code if isinstance(code, int) else None,
+                                stderr=f'{type(e).__name__}: {e}', target=url, note='folder listing')
+            raise
+    return call
+
+
 def _strike(known: dict, url: str, why: str, say) -> None:
     """One failure to list that proves nothing by itself; the third in a row makes the link dead."""
     prev = known.get(url) or {}
@@ -92,6 +107,7 @@ def pick(candidates: list[str], ledger: dict, list_folder, vids: list[dict], say
     none is, with 'why'). Links the ledger already calls dead/foreign are skipped without a request; at most *max_checks*
     new ones are asked about. *list_folder*(url) -> rows (mega_public.list_folder)."""
     import mega_public
+    list_folder = _recorded(list_folder)
     known = ledger.setdefault('links', {})
     asked, skipped = 0, 0
     for url in candidates:
@@ -132,6 +148,7 @@ def pick(candidates: list[str], ledger: dict, list_folder, vids: list[dict], say
         if status == 'ok':
             say(f'  {url[:60]}...: working ({why})')
             return {'url': url, 'rows': rows}
+        external_log.record('mega-api', 'verdict', None, target=url, note=f'listing judged {status}: {why}')
         say(f'  {url[:60]}...: {status} ({why}) -- will not be tried again')
     why = (f'no working Mega folder link among {len(candidates)} candidate(s) '
            f'({skipped} already known dead or not this library\'s)') if candidates else 'no Mega folder link in the channel yet'
