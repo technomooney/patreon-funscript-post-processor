@@ -11,6 +11,7 @@ BROWSER_PERSISTENT_PROFILE is a one-shot reset switch: set it to false in .env a
 deletes the saved profile (every login in it -- Discord, JOIGang, eroscripts... -- is gone), starts a fresh
 one, and sets the switch back to true itself.
 """
+import json
 import os
 import shutil
 import sys
@@ -77,6 +78,80 @@ def profile_dir() -> str:
                 print(f'  [browser] could not seed the shared profile from {seed}: {e} -- starting a fresh one')
     os.makedirs(dest, exist_ok=True)
     return dest
+
+
+_SESSION_FILES = ('Sessions', 'Current Session', 'Current Tabs', 'Last Session', 'Last Tabs')   # inside <profile>/Default
+
+
+def _profile_in_use(profile: str) -> bool:
+    """True when a live browser process holds this profile (Chromium's SingletonLock is a symlink 'host-pid')."""
+    lock = os.path.join(profile, 'SingletonLock')
+    if not os.path.islink(lock):
+        return False
+    pid = os.readlink(lock).rsplit('-', 1)[-1]
+    if not pid.isdigit():
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True               # exists but is not ours to signal: still alive
+
+
+def fresh_start(profile: str) -> bool:
+    """Make the next launch open one empty window instead of the tabs the last run left behind.
+
+    After a crash or a sudden close Chromium restores the whole previous session (every old tab, plus a "restore pages?"
+    bubble). Logins and cookies are not part of that: they are separate files. So the saved session (tabs, windows) is
+    deleted and the profile is marked as cleanly exited, keeping everything else. A profile a live browser still holds is
+    left strictly alone. Returns True when it cleaned anything."""
+    if _profile_in_use(profile):
+        return False
+    default = os.path.join(profile, 'Default')
+    cleaned = False
+    for name in _SESSION_FILES:
+        path = os.path.join(default, name)
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+            cleaned = True
+        elif os.path.isfile(path):
+            try:
+                os.remove(path)
+                cleaned = True
+            except OSError:
+                pass
+    prefs_path = os.path.join(default, 'Preferences')
+    try:
+        with open(prefs_path, 'r', encoding='utf-8') as f:
+            prefs = json.load(f)
+        info = prefs.setdefault('profile', {})
+        if info.get('exit_type') != 'Normal' or info.get('exited_cleanly') is not True:
+            info['exit_type'], info['exited_cleanly'] = 'Normal', True
+            with open(prefs_path, 'w', encoding='utf-8') as f:
+                json.dump(prefs, f, separators=(',', ':'))
+            cleaned = True
+    except (OSError, ValueError):
+        pass                       # no profile yet, or unreadable: nothing to fix
+    return cleaned
+
+
+def close_extra_tabs(driver) -> int:
+    """Close every tab but one, so a launch that still restored old tabs ends with a single page. Returns how many."""
+    closed = 0
+    try:
+        handles = list(driver.window_handles)
+        keep = driver.current_window_handle if driver.current_window_handle in handles else handles[0]
+        for h in handles:
+            if h != keep:
+                driver.switch_to.window(h)
+                driver.close()
+                closed += 1
+        driver.switch_to.window(keep)
+    except Exception:
+        pass
+    return closed
 
 
 def current():

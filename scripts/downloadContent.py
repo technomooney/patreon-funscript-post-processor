@@ -787,12 +787,16 @@ def setup_driver(initial_download_dir: str):
             # (or a corrupted one) must not stop the run, it only costs the saved logins for this launch.
             if attempt < max_attempts:
                 kwargs['user_data_dir'] = browser_session.profile_dir()
+                if browser_session.fresh_start(kwargs['user_data_dir']):     # no tabs left over from a crash / sudden close
+                    print('  [browser] cleared the previous session (old tabs) -- starting with a single window')
             else:
                 print('  [browser] last attempt: starting with a temporary profile (saved logins unavailable)')
             if cached_driver:
                 kwargs['driver_executable_path'] = cached_driver
             driver = uc.Chrome(**kwargs)
             browser_session.register(driver)
+            if browser_session.close_extra_tabs(driver):                      # restored anyway: keep one page
+                print('  [browser] closed tabs left over from the last run')
             return driver
         except (WebDriverException, urllib3.exceptions.ProtocolError,
                 urllib3.exceptions.MaxRetryError, TimeoutError, urllib.error.URLError) as e:
