@@ -192,6 +192,21 @@ def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracte
     return placed
 
 
+def refresh_listing(root: str, lib: str, link: str, ledger: dict, save, rows: list[dict] | None = None) -> list[dict]:
+    """List the Mega folder (one request unless *rows* are given), match it against the library's videos and remember what
+    that says: the month of every video (mega_months) and the Mega name of the videos the library spells differently
+    (names), which pize_layout.tidy then files and renames by. Returns the rows."""
+    import downloadContent as dc
+    rows = rows if rows is not None else mega_public.list_folder(link)
+    archives = [r for r in rows if r['is_file'] and r['name'].lower().endswith(ARCHIVE_EXTS)]
+    vids = mm.library_videos(root, lib, dc._is_video_filename)
+    m = mm.match(archives, vids)
+    ledger['mega_months'] = mm.months_by_name(archives, vids, m)
+    ledger['names'] = mm.canonical_names(vids, m)
+    save()
+    return rows
+
+
 def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, save, creator_key: str, select,
                 say=print, rows: list[dict] | None = None, download=None, extract=None, dry_run: bool = False) -> dict:
     """List the folder, work out what is new, let *select*(plan) pick (it returns the candidates to fetch), fetch them.
@@ -200,14 +215,13 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
     import downloadContent as dc
     download = download or mega_download
     extract = extract or (lambda a, d, k: eva.open_archive(a, d, k))
-    rows = rows if rows is not None else mega_public.list_folder(link)
     os.makedirs(lib, exist_ok=True)
+    rows = refresh_listing(root, lib, link, ledger, save, rows)
     idx = bz.LibIndex(lib, dc._is_video_filename)
     known = known_video_names(root)
     archives = [r for r in rows if r['is_file'] and r['name'].lower().endswith(ARCHIVE_EXTS)]
     vids = mm.library_videos(root, lib, dc._is_video_filename)
     matches = mm.match(archives, vids)
-    ledger['mega_months'] = mm.months_by_name(archives, vids, matches)
     pl = plan(rows, ledger, idx, known, matches, vids)
     save()
     res = {'plan': pl, 'chosen': 0, 'placed': [], 'locked': [], 'failed': [], 'notes': [], 'stopped': None}

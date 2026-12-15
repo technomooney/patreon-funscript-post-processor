@@ -131,3 +131,15 @@ def months_by_name(archives: list[dict], videos: list[dict], m: dict) -> dict[st
             found.setdefault(bz.norm(Path(r['name']).stem), set()).add(mo)
     key = lambda mo: (int(mo.split('/')[0]), int(mo.split('/')[1]) if mo.split('/')[1].isdigit() else 99)  # noqa: E731
     return {k: sorted(v, key=key) for k, v in found.items()}
+
+
+def canonical_names(videos: list[dict], m: dict) -> dict[str, str]:
+    """norm(name the library knew a video by) -> the Mega file's name, for the videos matched by 'trimmed' (the library
+    spells them differently). The tidy step renames those videos, and the scripts of the AV1 encode, to the Mega name."""
+    out = {}
+    for info in m['pairs'].values():
+        if info['how'] == 'trimmed':
+            canon = Path(info['path'].rsplit('/', 1)[-1]).stem
+            for n in videos[info['video']]['names']:
+                out[bz.norm(n)] = canon
+    return out

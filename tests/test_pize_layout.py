@@ -1,4 +1,5 @@
 """pize_layout: the library ends up in <year>/<month>/<video>/ (current/ when the zip has no month), repeatably."""
+import json
 import os
 import sys
 import tempfile
@@ -34,7 +35,8 @@ class LayoutTests(unittest.TestCase):
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         self.tmp.cleanup()
 
-    def put(self, folder, *names, db=True):
+    def put(self, folder, *names, db=True, seconds=None, scripts=None):
+        """*seconds*: the video's length in the database; *scripts*: {file name: last action time in seconds}."""
         d = J(self.lib, folder)
         os.makedirs(d, exist_ok=True)
         for n in names:
@@ -42,7 +44,10 @@ class LayoutTests(unittest.TestCase):
                 fh.write(b'x')
             if db and n.endswith('.mp4'):
                 library_db.add_file(self.root, 't', folder=J('_pixeldrain', folder), orig_name=n, cur_name=n,
-                                    state='compressed')
+                                    state='compressed', duration=seconds)
+        for n, last in (scripts or {}).items():
+            with open(J(d, n), 'w') as fh:
+                json.dump({'actions': [{'at': 0, 'pos': 10}, {'at': int(last * 1000), 'pos': 90}]}, fh)
 
     def month(self, stem, *months):
         self.ledger['months'][bz.norm(stem)] = list(months)
@@ -63,6 +68,57 @@ class LayoutTests(unittest.TestCase):
         self.ledger['mega_months'][bz.norm('Vid')] = ['2026/4']
         self.tidy()
         self.assertEqual(self.names('2026', '4', 'Vid'), ['Vid.mp4'])
+
+    def test_encode_and_its_scripts_are_renamed_to_the_mega_name_and_the_database_follows(self):
+        old, new = 'Iwara - Loli Dance [id1]', 'Iwara - Dance [id1]'
+        self.put(old, f'{old}.mp4', seconds=100, scripts={f'{old}(medium).funscript': 95, f'{old}(medium).pitch.funscript': 95})
+        with library_db.db(self.root, write=True) as con:
+            con.execute('CREATE TABLE av1compressor_verify_checkpoint (enc TEXT PRIMARY KEY, enc_stamp TEXT, '
+                        'orig_stamp TEXT, data BLOB, updated_at TEXT)')
+            con.execute("INSERT INTO av1compressor_verify_checkpoint VALUES (?, '', '', x'00', '')",
+                        (J('_pixeldrain', old, f'{old}.mp4'),))
+        self.ledger['names'][bz.norm(old)] = new
+        self.ledger['mega_months'][bz.norm(new)] = ['2026/4']
+        r = self.tidy()
+        self.assertEqual(self.names('2026', '4', new), [f'{new}(medium).funscript', f'{new}(medium).pitch.funscript', f'{new}.mp4'])
+        row, = library_db.find_files(self.root, cur_name=f'{new}.mp4')
+        self.assertEqual((row['folder'], row['orig_name'], row['state']), (J('_pixeldrain', '2026', '4', new), f'{old}.mp4', 'compressed'))
+        with library_db.db(self.root) as con:
+            self.assertEqual([x[0] for x in con.execute('SELECT enc FROM av1compressor_verify_checkpoint')],
+                             [J('_pixeldrain', '2026', '4', new, f'{new}.mp4')])
+        self.assertEqual(len(r['renames']), 3)
+        self.assertEqual(self.tidy()['moves'], [])               # settled: nothing more to do
+
+    def test_scripts_with_other_names_in_a_one_video_folder_are_renamed_when_their_timing_fits(self):
+        self.put('Vid', 'Vid.mp4', seconds=100, scripts={'old name(Moderate).funscript': 95, 'old name(Moderate).roll.funscript': 95,
+                                                         'other.funscript': 900})
+        self.month('Vid', '2026/4')
+        r = self.tidy()
+        self.assertEqual(self.names('2026', '4', 'Vid'), ['Vid(Moderate).funscript', 'Vid(Moderate).roll.funscript', 'Vid.mp4', 'other.funscript'])
+        self.assertTrue(any('timing does not fit' in n for n in r['notes']))
+
+    def test_orphan_script_left_in_a_collection_goes_with_its_video_when_name_and_timing_fit(self):
+        long, short = '[dlaldn] 50 Lafei - Site Name', '[dlaldn] 50 Lafei'
+        self.put('Coll', f'{long}.mp4', 'Other.mp4', seconds=100,
+                 scripts={f'{short}.funscript': 98, f'{short}.pitch.funscript': 98, 'Other.funscript': 50})
+        self.ledger['names'][bz.norm(long)] = short
+        self.month(short, '2026/3')
+        self.month('Other', '2026/5')
+        self.tidy()
+        self.assertEqual(self.names('2026', '3', short), [f'{short}.funscript', f'{short}.mp4', f'{short}.pitch.funscript'])
+        self.assertEqual(self.names('2026', '5', 'Other'), ['Other.funscript', 'Other.mp4'])
+        self.assertFalse(os.path.exists(J(self.lib, 'Coll')))
+
+    def test_orphan_script_whose_timing_does_not_fit_stays_behind(self):
+        long, short = '[dlaldn] 50 Lafei - Site Name', '[dlaldn] 50 Lafei'
+        self.put('Coll', f'{long}.mp4', 'Other.mp4', seconds=100, scripts={f'{short}.funscript': 5000})
+        self.ledger['names'][bz.norm(long)] = short
+        self.month(short, '2026/3')
+        self.month('Other', '2026/5')
+        r = self.tidy()
+        self.assertEqual(self.names('Coll'), [f'{short}.funscript'])
+        self.assertEqual(self.names('2026', '3', short), [f'{short}.mp4'])
+        self.assertTrue(any('timing does not fit' in n for n in r['notes']))
 
     def test_flat_single_video_folder_moves_to_its_month_database_follows(self):
         self.put('Vid', 'Vid.mp4', 'Vid(medium).funscript', '.manifest-like.txt')
@@ -209,6 +265,15 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(J(self.lib, 'current', 'Vid', 'Vid.mp4')))
         self.assertFalse(os.path.exists(J(self.lib, '2026')))
         self.assertTrue(os.path.isdir(J(self.lib, 'Unrelated empty')))
+
+    def test_reconcile_finds_a_renamed_video_again_by_the_name_it_came_with(self):
+        self.put('Old Name', 'Old Name.mp4')
+        with library_db.db(self.root, write=True) as con:
+            con.execute("UPDATE files SET folder=?, cur_name='New Name.mp4' WHERE cur_name='Old Name.mp4'",
+                        (J('_pixeldrain', '2026', '4', 'New Name'),))
+        self.assertEqual(layout.reconcile_db(self.root, self.lib, lambda f: f.endswith('.mp4')), 1)
+        row, = library_db.find_files(self.root, orig_name='Old Name.mp4')
+        self.assertEqual((row['folder'], row['cur_name']), (J('_pixeldrain', 'Old Name'), 'Old Name.mp4'))
 
     def test_reconcile_leaves_a_video_found_in_two_places_alone(self):
         self.put('X', 'Same.mp4')

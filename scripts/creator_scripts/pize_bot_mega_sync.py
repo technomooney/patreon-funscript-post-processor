@@ -111,17 +111,20 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
     return r
 
 
-def _tidy_layout(base_path, lib, root, ledger, interactive, report):
-    """Put every package where the layout says (see pize_layout) -- the old library on the first run, later whatever
-    arrived in current/ that the zip has since filed. Asks first when run from the menu."""
+def _tidy_layout(base_path, lib, root, ledger, interactive, report, label='LAYOUT', quiet_if_settled=False):
+    """Put every package where the layout says and name the videos after the Mega files (see pize_layout) -- the old
+    library on the first run, later whatever arrived in current/ that has since been filed. Asks first from the menu."""
     pre = layout.tidy(base_path, lib, root, ledger, dry_run=True)
+    if not pre['moves'] and not pre['notes'] and quiet_if_settled:
+        return
     for n in pre['notes']:
         print(f'  note: {n}')
     if not pre['moves']:
         print(f'  every package is already where the layout puts it ({pre["fine"]} folders).')
     else:
         print(f'  {len(pre["moves"])} move(s): {pre["videos"]} video(s) and {pre["scripts"]} script(s) go to '
-              f'<year>/<month>/<video>/ (current/ when the bot zip has not filed them), {pre["fine"]} already fine:')
+              f'<year>/<month>/<video>/ (current/ when no month is known), {len(pre["renames"])} file(s) renamed to the '
+              f'Mega names, {pre["fine"]} folders already fine:')
         for line in pre['moves'][:8]:
             print(f'    {line}')
         if len(pre['moves']) > 8:
@@ -129,8 +132,9 @@ def _tidy_layout(base_path, lib, root, ledger, interactive, report):
         if interactive and input('  Move them now? (y/n, default y): ').strip().lower() == 'n':
             return
     r = layout.tidy(base_path, lib, root, ledger)
-    report.append(f'LAYOUT: {len(r["moves"])} move(s), {r["fine"]} already fine')
+    report.append(f'{label}: {len(r["moves"])} move(s), {len(r["renames"])} rename(s), {r["fine"]} already fine')
     report += [f'  moved: {m}' for m in r['moves']]
+    report += [f'  renamed: {m}' for m in r['renames']]
     report += [f'  note: {n}' for n in r['notes']]
 
 
@@ -200,6 +204,15 @@ def run(base_path: str, options: dict | None = None) -> None:
     report: list[str] = []
     action_log.start(SCRIPT_ID, base_path, journal=SCRIPT_ID)
     try:
+        rows = None
+        if do_mega:
+            print('\n== Mega folder ==')
+            rows = mvs.refresh_listing(root, lib, link, ledger, save)
+            print(f'  listed {sum(1 for r in rows if r["is_file"])} file(s); matched against the library, '
+                  f'{len(ledger["names"])} name(s) differ from the Mega ones.')
+        if options.get('organize', True):
+            print('\n== Library layout ==')
+            _tidy_layout(base_path, lib, root, ledger, interactive, report)
         if src:
             print('\n== Scripts ==')
             _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report)
@@ -213,7 +226,7 @@ def run(base_path: str, options: dict | None = None) -> None:
                     return _choose_interactively(pl)
                 return mvs.choose(pl['candidates'], tiers, int(cap * 1e9) if cap else None)
 
-            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select)
+            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows)
             pl = r['plan']
             print(f'\n  videos: {len(r["placed"])} placed, {len(r["locked"])} locked (no known password), '
                   f'{len(r["failed"])} failed.')
@@ -227,9 +240,9 @@ def run(base_path: str, options: dict | None = None) -> None:
             report += [f'  failed: {p}' for p in r['failed']]
             report += [f'  note: {n}' for n in r['notes']]
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
-        if options.get('organize', True):
-            print('\n== Library layout ==')
-            _tidy_layout(base_path, lib, root, ledger, interactive, report)
+        if options.get('organize', True) and (src or do_mega):
+            _tidy_layout(base_path, lib, root, ledger, interactive, report, label='LAYOUT (after the new files)',
+                         quiet_if_settled=True)
     finally:
         save()
         if action_log.has_entries():
