@@ -113,20 +113,20 @@ class PickTests(unittest.TestCase):
             self.assertIn('try later', r['why'])
 
     def test_the_permanent_mega_answers_make_a_link_dead_at_once(self):
-        for code in (-2, -5, -8, -9, -11, -14, -16):
+        for code in (-2, -5, -8, -9, -11, -14, -15, -16):
             led = {}
             r = mld.pick([A, B], led, self.lister({A: mega_public.MegaRefused(code, 'x'), B: GOOD}), [], say=lambda *_: None)
             self.assertEqual((r['url'], led['links'][A]['status']), (B, 'dead'), code)
 
     def test_try_again_later_answers_settle_nothing_and_stop_there(self):
-        for code in (-1, -3, -4, -6, -13, -17, -18, -19):
+        for code in (-1, -3, -4, -13, -17, -18, -19):
             led = {}
             r = mld.pick([A, B], led, self.lister({A: mega_public.MegaRefused(code, 'x'), B: GOOD}), [], say=lambda *_: None)
-            self.assertEqual((r['url'], led.get('links')), (None, {}), code)
+            self.assertEqual((r['url'], led.get('links'), r.get('transient')), (None, {}, True), code)
 
     def test_other_failures_to_list_are_strikes_and_the_third_in_a_row_is_dead(self):
         http404 = urllib.error.HTTPError('u', 404, 'x', {}, None)
-        for err in (mega_public.MegaRefused(-12, 'x'), mega_public.MegaRefused(None, 'odd'), http404, KeyError('f')):
+        for err in (mega_public.MegaRefused(-12, 'x'), mega_public.MegaRefused(-6, 'taken down'), mega_public.MegaRefused(None, 'odd'), http404, KeyError('f')):
             led = {}
             for n in (1, 2):
                 r = mld.pick([A, B], led, self.lister({A: err, B: GOOD}), [], say=lambda *_: None)

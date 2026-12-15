@@ -142,11 +142,9 @@ def _tidy_layout(base_path, lib, root, ledger, interactive, report):
     report += [f'  note: {n}' for n in r['notes']]
 
 
-def _find_link(root, lib, creator_key, ledger, save, options, typed: str) -> dict:
-    """The Mega folder link to use: one typed/configured by hand as is, otherwise the newest working one in the creator's
-    Discord channel (mega_link_discovery). Returns {'url', 'rows' (its listing, or None), 'why'}."""
-    if typed:
-        return {'url': typed, 'rows': None, 'why': ''}
+def _discover_in_discord(root, lib, creator_key, ledger, save, options, list_folder=None) -> dict:
+    """The newest working Mega folder link posted in the creator's Discord channel (mega_link_discovery): reads the channel's
+    new messages (and records the newest passwords from the same read), tries the links newest first, each settled once."""
     import discord_history
     import discord_parser
     import discord_store
@@ -163,14 +161,70 @@ def _find_link(root, lib, creator_key, ledger, save, options, typed: str) -> dic
     stored = discord_store.stored_messages(root, discord_store.scope(creator_key, channel))
     found = mld.folder_links(stored)
     print(f'  {len(found)} Mega folder link(s) in {len(stored)} stored message(s).')
-    candidates = [f['url'] for f in found]
-    saved = mld.canonical(ledger['settings'].get('mega_link', ''))
-    if saved and saved not in candidates:
-        candidates.append(saved)                                   # a link typed in an earlier version of this plugin
     vids = mm.library_videos(root, lib, dc._is_video_filename)
-    res = mld.pick(candidates, ledger, mega_public.list_folder, vids)
+    res = mld.pick([f['url'] for f in found], ledger, list_folder or mega_public.list_folder, vids)
     save()
     return res
+
+
+def _check_link(url, root, lib, ledger, save, explicit, list_folder=None) -> dict:
+    """Ask MEGA about one link (one request). *explicit*: the user gave it just now, so it is asked about even if the
+    ledger has it down as dead. Returns mega_link_discovery.pick's answer plus 'link', 'state' (ok/dead/foreign/suspect)
+    and 'detail' (what MEGA said)."""
+    import downloadContent as dc
+    import mega_public
+    from creator_scripts.pize import mega_match as mm
+    link = mld.canonical(url)
+    if not link:
+        return {'url': None, 'link': url, 'state': 'dead', 'detail': 'that is not a Mega folder link '
+                '(it should look like https://mega.nz/folder/<id>#<key>)'}
+    if explicit:
+        ledger.setdefault('links', {}).pop(link, None)
+    vids = mm.library_videos(root, lib, dc._is_video_filename)
+    res = mld.pick([link], ledger, list_folder or mega_public.list_folder, vids, max_checks=1)
+    save()
+    entry = ledger.get('links', {}).get(link) or {}
+    return dict(res, link=link, state=entry.get('status'), detail=entry.get('why') or res.get('why', ''))
+
+
+def _resolve_link(root, lib, creator_key, ledger, save, options, interactive, typed='', discord=False,
+                  list_folder=None, ask=input) -> dict:
+    """The Mega folder link to use, as {'url', 'rows' (its listing, to reuse), 'why'}.
+
+    A link given by hand (*typed*, the config's mega_link, or the one remembered from last time) is listed once. If MEGA
+    says it is properly dead (gone / blocked / unknown folder / not this creator's) and a person is at the keyboard, they are asked
+    for a new one (Enter = look in the Discord channel); an unattended run just skips the videos and says why. A "try
+    later" answer (offline, MEGA busy) never asks for a new link -- the link is not known to be bad."""
+    st = ledger['settings']
+    link, explicit = (typed, True) if typed else (st.get('mega_link', ''), bool(options.get('mega_link')))
+    if discord:
+        return _discover_in_discord(root, lib, creator_key, ledger, save, options, list_folder)
+    why = 'no Mega link given' if not link else ''
+    for _ in range(4):
+        if not link:
+            break
+        res = _check_link(link, root, lib, ledger, save, explicit, list_folder)
+        if res['url']:
+            return res
+        if res.get('transient'):
+            return res
+        why = res['detail']
+        suspect = res['state'] == 'suspect'
+        n = (ledger['links'].get(res['link']) or {}).get('strikes', 0) if suspect else 0
+        print(f'  This Mega link does not work: {why}.' + (f' (strike {n} of {mld.STRIKES_TO_DEAD}; it is tried again next run)' if suspect else ''))
+        if not interactive:
+            break
+        ans = ask('  Paste a new Mega folder link (' + ('Enter = try this one again next run' if suspect else 'Enter = look in the Discord channel')
+                  + ', "-" = skip the videos): ').strip()
+        if ans == '-' or (suspect and not ans):
+            return {'url': None, 'rows': None, 'why': f'the Mega link does not work ({why})'}
+        if not ans:
+            return _discover_in_discord(root, lib, creator_key, ledger, save, options, list_folder)
+        link, explicit = ans, True
+    if not interactive and options.get('discord_links'):
+        return _discover_in_discord(root, lib, creator_key, ledger, save, options, list_folder)
+    suffix = '' if interactive or not link else '; run this from the menu to give a new one'
+    return {'url': None, 'rows': None, 'why': (f'the Mega link does not work ({why})' if link else why) + suffix}
 
 
 def _choose_interactively(pl: dict) -> list[dict]:
@@ -228,13 +282,16 @@ def run(base_path: str, options: dict | None = None) -> None:
     src = options['zip'] if 'zip' in options else (
         _ask('Funscript bot zip -- path, or the bot\'s download link (Enter = skip scripts)', st.get('zip', ''))
         if interactive else '')
-    typed = options.get('mega_link', '')
-    use_discord = options.get('discord_links', True)
+    typed, discord = options.get('mega_link', ''), False
     if interactive:
-        typed = input('Mega folder link (Enter = find the current one in the Discord channel, "-" = no videos, '
-                      'or paste one): ').strip()
-        use_discord = typed != '-'
-        typed = '' if typed == '-' else typed
+        saved = mld.canonical(st.get('mega_link', '')) or ''
+        ans = input(f'Mega folder link (Enter keeps {saved[:34] + "..." if saved else "none"}; paste a new one; '
+                    '"d" = look in the Discord channel; "-" = no videos): ').strip()
+        no_videos = ans == '-'
+        discord = ans.lower() == 'd'
+        typed = '' if (no_videos or discord) else ans
+    else:
+        no_videos = False
     if src and not src.lower().startswith('http'):
         st['zip'] = src
 
@@ -242,9 +299,9 @@ def run(base_path: str, options: dict | None = None) -> None:
     action_log.start(SCRIPT_ID, base_path, journal=SCRIPT_ID)
     try:
         rows, link, why = None, '', ''
-        if options.get('mega', True) and (typed or use_discord):
+        if options.get('mega', True) and not no_videos:
             print('\n== Mega folder ==')
-            found = _find_link(root, lib, creator_key, ledger, save, options, typed)
+            found = _resolve_link(root, lib, creator_key, ledger, save, options, interactive, typed, discord)
             link, rows, why = found['url'], found['rows'], found.get('why', '')
             if link:
                 st['mega_link'] = link
@@ -311,11 +368,11 @@ def setup_unattended(current: dict) -> dict:
     out = dict(current)
     z = input(f'  Bot zip path (Enter keeps "{current.get("zip", "")}", "-" clears): ').strip()
     out['zip'] = '' if z == '-' else (z or current.get('zip', ''))
-    m = input('  Mega folder link (Enter = find the current one in the Discord channel each run, "-" = no videos, '
-              'or paste a fixed one): ').strip()
-    out['discord_links'] = m != '-'
-    out['mega_link'] = '' if m in ('', '-') else m
-    if out['discord_links']:
+    m = input(f'  Mega folder link (Enter keeps "{(current.get("mega_link") or "none")[:40]}", "-" clears, "d" = look in the Discord '
+              'channel when it stops working, or paste a new one): ').strip()
+    out['discord_links'] = m.lower() == 'd' or (not m and bool(current.get('discord_links')))
+    out['mega_link'] = '' if m in ('-', ) else (current.get('mega_link', '') if m.lower() in ('', 'd') else m)
+    if out['mega_link'] or out['discord_links']:
         cap = input(f'  Max GB of videos per run (Enter keeps "{current.get("mega_max_gb") or "no limit"}", 0 = no limit): ').strip()
         out['mega_max_gb'] = (float(cap) or None) if cap else current.get('mega_max_gb')
     return out

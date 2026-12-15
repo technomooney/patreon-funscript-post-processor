@@ -5,8 +5,9 @@ new messages (discord_history.refresh keeps them in the library database; a late
 the Mega folder links out of them, newest first, and asks MEGA about each candidate at most once EVER:
 
     ok       lists archives that belong to this library's videos -> used, and listed again on later runs as before
-    dead     MEGA says so for good (not found -9, administratively blocked -16 = taken down or the owner's account
-             disabled, expired -8, bad key -14, access denied -11, failed permanently -5, bad arguments -2), the link
+    dead     MEGA says so for good (not found -9 / unknown folder -15 (seen live), administratively blocked -16 = taken
+             down or the owner's account disabled, expired -8, bad key -14, access denied -11, failed permanently -5,
+             bad arguments -2), the link
              is malformed, the key opens nothing, the folder is empty -- or it could not be listed three runs in a
              row for some other reason -> never asked about again
     foreign  lists fine but is not this creator's video folder (no archive files, or none of the year/month layout and
@@ -14,9 +15,11 @@ the Mega folder links out of them, newest first, and asks MEGA about each candid
 
 The answer is in the ledger ('links'), so a dead link costs one request in its life, not one per run. The error numbers
 are the MEGA SDK's (include/megaapi.h, MegaError); an answer that is not one of the permanent ones is not taken as proof:
-"try again later" kinds (-1 -3 -4 -6 -13 -17 -18 -19 -22 -23 -24), no connection, a timeout and a 5xx settle nothing --
+"try again later" kinds (-1 -3 -4 -13 -17 -18 -19 -22 -23 -24), no connection, a timeout and a 5xx settle nothing --
 the run goes on without videos, saying why -- and any other failure to list is a strike against the link (three in a
-row = dead; one good listing clears them). The listing of the link that wins is handed back so the run does not list it a
+row = dead; one good listing clears them). -6 is one of those: OBSERVED LIVE (2026-12-15) the public-node API answers -6
+for removed links, again and again for the same link while other links answer normally -- a takedown / suspended owner
+(the SDK's "Terms of Service breached"), not a rate limit. The listing of the link that wins is handed back so the run does not list it a
 second time.
 """
 import json
@@ -29,9 +32,11 @@ from creator_scripts.pize import mega_match as mm
 
 ARCHIVE_EXTS = ('.7z', '.zip', '.rar')
 _LINK = re.compile(r'https?://(?:www\.)?mega\.(?:nz|co\.nz)/folder/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)')
-PERMANENT_CODES = {-2, -5, -8, -9, -11, -14, -16}    # bad args, failed permanently, expired, not found, denied, bad key, blocked
-RETRY_LATER_CODES = {-1, -3, -4, -6, -13, -17, -18, -19, -22, -23, -24}   # internal, again, rate limit, too many requests,
-#                                                       incomplete, over quota, temporarily unavailable, too many connections, ...
+PERMANENT_CODES = {-2, -5, -8, -9, -11, -14, -15, -16}   # bad args, failed permanently, expired, not found, denied, bad key,
+#   "bad session" (OBSERVED LIVE 2026-12-15: a folder handle MEGA does not know answers [-15] to the anonymous listing, which
+#   uses no session -- so here it means "no such folder"), blocked
+RETRY_LATER_CODES = {-1, -3, -4, -13, -17, -18, -19, -22, -23, -24}   # internal, again, rate limit, incomplete, over quota,
+#   temporarily unavailable, too many connections, ...   (-6 is deliberately not here: see the module docstring)
 STRIKES_TO_DEAD = 3
 MAX_CHECKS = 3                      # new candidates asked about per run, newest first
 
@@ -129,17 +134,17 @@ def pick(candidates: list[str], ledger: dict, list_folder, vids: list[dict], say
                 known[url] = {'status': 'dead', 'why': f'MEGA answered {e.code}', 'at': _now()}
                 say(f'  {url[:60]}...: dead (MEGA answered {e.code}: gone, blocked or expired) -- will not be tried again')
             elif e.code in RETRY_LATER_CODES:
-                return {'url': None, 'rows': None, 'why': f'MEGA says try again later ({e}) -- try later'}
+                return {'url': None, 'rows': None, 'transient': True, 'why': f'MEGA says try again later ({e}) -- try later'}
             else:
                 _strike(known, url, f'MEGA answered {e.code}', say)
             continue
         except urllib.error.HTTPError as e:
             if e.code >= 500:                                     # MEGA itself is having trouble
-                return {'url': None, 'rows': None, 'why': f'MEGA server error {e.code} -- try later'}
+                return {'url': None, 'rows': None, 'transient': True, 'why': f'MEGA server error {e.code} -- try later'}
             _strike(known, url, f'MEGA refused the request (HTTP {e.code})', say)
             continue
         except OSError as e:                                      # no connection, timeout, ...: says nothing about the link
-            return {'url': None, 'rows': None, 'why': f'could not reach MEGA ({e}) -- try later'}
+            return {'url': None, 'rows': None, 'transient': True, 'why': f'could not reach MEGA ({e}) -- try later'}
         except (KeyError, IndexError, TypeError) as e:           # an answer that is not a folder listing
             _strike(known, url, f'unreadable answer ({type(e).__name__})', say)
             continue
