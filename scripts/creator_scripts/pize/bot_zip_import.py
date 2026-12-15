@@ -30,7 +30,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-import package_scripts as ps
+from creator_scripts.pize import package_scripts as ps
 
 
 # Axis suffixes of a multi-axis script. The first five are the project-wide set; Lnip/Rnip/raw appear in Pize's

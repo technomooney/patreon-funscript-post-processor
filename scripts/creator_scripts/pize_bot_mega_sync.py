@@ -30,10 +30,10 @@ import shutil
 import sys
 
 import action_log
-import bot_zip_import as bz
+from creator_scripts.pize import bot_zip_import as bz
 import folder_log
-import mega_video_sync as mvs
-import pize_layout as layout
+from creator_scripts.pize import mega_video_sync as mvs
+from creator_scripts.pize import pize_layout as layout
 
 SCRIPT_ID = mvs.SCRIPT_ID
 # Pize's saved creator_config.json (download_script), unattended configs and last-run undo journals were written under the

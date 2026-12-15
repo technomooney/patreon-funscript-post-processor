@@ -6,7 +6,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 
-import mega_match as mm  # noqa: E402
+from creator_scripts.pize import mega_match as mm  # noqa: E402
 
 
 def arc(handle, path):

@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 import action_log  # noqa: E402
 import creator_config  # noqa: E402
 import library_db  # noqa: E402
-import loose_archive as la  # noqa: E402
+from creator_scripts.bekscript import loose_archive as la  # noqa: E402
 
 
 def fs(path, points):

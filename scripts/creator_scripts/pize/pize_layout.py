@@ -22,8 +22,8 @@ moved; reconcile_db repairs the database after an undo.
 import os
 from pathlib import Path
 
-import bot_zip_import as bz
-import package_scripts as ps
+from creator_scripts.pize import bot_zip_import as bz
+from creator_scripts.pize import package_scripts as ps
 
 SCRIPT_ID = 'pize_bot_mega_sync'
 

@@ -8,10 +8,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 
 import action_log  # noqa: E402
-import bot_zip_import as bz  # noqa: E402
+from creator_scripts.pize import bot_zip_import as bz  # noqa: E402
 import folder_log  # noqa: E402
 import library_db  # noqa: E402
-import mega_video_sync as mvs  # noqa: E402
+from creator_scripts.pize import mega_video_sync as mvs  # noqa: E402
 
 LINK = 'https://mega.nz/folder/FOLDER#KEY'
 

@@ -9,10 +9,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 
 import action_log  # noqa: E402
-import bot_zip_import as bz  # noqa: E402
+from creator_scripts.pize import bot_zip_import as bz  # noqa: E402
 import folder_log  # noqa: E402
 import library_db  # noqa: E402
-import pize_layout as layout  # noqa: E402
+from creator_scripts.pize import pize_layout as layout  # noqa: E402
 import undo_last_action  # noqa: E402
 
 J = os.path.join

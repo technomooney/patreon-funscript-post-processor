@@ -15,7 +15,7 @@ import difflib
 import os
 from pathlib import Path
 
-import bot_zip_import as bz
+from creator_scripts.pize import bot_zip_import as bz
 
 _MIN_LEN = 8          # shorter names are too easy to confuse
 _MIN_LETTERS = 2      # letters in the differing text; 'v2', '2', ' (3)' are not enough

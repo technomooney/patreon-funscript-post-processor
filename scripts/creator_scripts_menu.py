@@ -56,7 +56,9 @@ def discover(quiet: bool = False) -> list[tuple[str, object]]:
     """Return [(MENU_LABEL, module), ...] for every valid plugin in
     creator_scripts/, in filename order. A file that fails to import, or
     imports but is missing MENU_LABEL/run(), is skipped with a warning —
-    one broken plugin can't take the menu down for anything else."""
+    one broken plugin can't take the menu down for anything else. Only the
+    .py files directly in the folder are looked at: a plugin's helper modules
+    live in a creator sub-package (creator_scripts/pize/, ...), never here."""
     found: list[tuple[str, object]] = []
     if not os.path.isdir(_PLUGIN_DIR):
         return found
@@ -75,7 +77,8 @@ def discover(quiet: bool = False) -> list[tuple[str, object]]:
         run_fn = getattr(module, 'run', None)
         if not label or not callable(run_fn):
             if not quiet:
-                print(f'  [creator_scripts] skipping {fname}: missing MENU_LABEL or run(base_path)')
+                print(f'  [creator_scripts] skipping {fname}: missing MENU_LABEL or run(base_path) '
+                      '(a helper module belongs in a creator sub-package, e.g. creator_scripts/<creator>/)')
             continue
         found.append((label, module))
 

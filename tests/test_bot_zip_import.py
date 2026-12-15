@@ -11,7 +11,7 @@ SCRIPTS = os.path.join(os.path.dirname(HERE), 'scripts')
 sys.path.insert(0, SCRIPTS)
 
 import action_log  # noqa: E402
-import bot_zip_import as bz  # noqa: E402
+from creator_scripts.pize import bot_zip_import as bz  # noqa: E402
 import extract_variant_archives as eva  # noqa: E402
 
 ZW = '‌'

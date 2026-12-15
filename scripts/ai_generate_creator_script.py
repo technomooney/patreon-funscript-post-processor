@@ -154,6 +154,9 @@ Hard rules, no exceptions:
   soft-deleted files are quarantined there and must not be touched by anything except \
   `action_log`'s own trash/undo machinery.
 - Print one line per action taken (or skipped, with why), plus a final summary count.
+- The output is ONE self-contained file. Never split it into helper modules: every .py \
+  file in the plugin folder becomes a menu entry. (Creator-specific helper code written \
+  by hand lives in a sub-package, creator_scripts/<creator>/, never beside the plugin.)
 - No network access, no subprocess calls, no imports beyond Python's standard library \
   plus `action_log` (already on the path — `import action_log`) and `os`/`re`/`pathlib` \
   as needed.

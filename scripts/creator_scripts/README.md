@@ -49,6 +49,19 @@ you — rename files, fix funscripts, whatever the quirk needs. Prompt for
 anything else you need (extensions, options, ...) from inside `run()`
 itself, same as any of this project's other scripts.
 
+## Helper modules for one creator -- never as another file in this folder
+
+**Every `.py` file directly in this folder is treated as a menu plugin.** A helper that is not one (matching logic,
+a parser, a file layout, ...) put here would be skipped with a warning at best -- and a helper that happens to define
+`MENU_LABEL` and `run()` would appear as a menu item, which is exactly the confusion to avoid.
+
+Code that only one creator needs also does not belong in `scripts/` (that folder is for what is general across
+creators). So a plugin's own helpers live beside it in a **sub-package named after the creator** --
+`creator_scripts/pize/`, `creator_scripts/bekscript/` -- imported with
+`from creator_scripts.pize import bot_zip_import`. The menu only lists the `.py` files directly in this folder, so a
+sub-package never shows up as a menu entry; it needs just an `__init__.py`, and its tests import it the same way.
+Generic helpers (a public-MEGA lister, the action journal, ...) stay in `scripts/` and are imported as usual.
+
 ## Recommended: use action_log for anything reversible
 
 If your script renames, copies, or soft-deletes files, wire it into its

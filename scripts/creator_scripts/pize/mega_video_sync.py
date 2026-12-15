@@ -26,9 +26,9 @@ import time
 from pathlib import Path
 
 import action_log
-import bot_zip_import as bz
+from creator_scripts.pize import bot_zip_import as bz
 import library_db
-import mega_match as mm
+from creator_scripts.pize import mega_match as mm
 import mega_public
 
 SCRIPT_ID = 'pize_bot_mega_sync'
