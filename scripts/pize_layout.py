@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 
 import bot_zip_import as bz
+import package_scripts as ps
 
 SCRIPT_ID = 'pize_bot_mega_sync'
 
@@ -192,7 +193,7 @@ def reconcile_db(root: str, lib: str, is_video) -> int:
 # Doing it
 # ---------------------------------------------------------------------------
 
-def tidy(base_path: str, lib: str, root: str, ledger: dict, pa, dry_run: bool = False, say=print) -> dict:
+def tidy(base_path: str, lib: str, root: str, ledger: dict, dry_run: bool = False, say=print) -> dict:
     """Move every package to where target_for() puts it. Returns {'folders', 'videos', 'scripts', 'fine', 'notes',
     'moves'}: counts of what moved (in a dry run, would move), the 'src -> dst' lines, and things worth reading."""
     import action_log
@@ -226,13 +227,13 @@ def tidy(base_path: str, lib: str, root: str, ledger: dict, pa, dry_run: bool = 
             dst = os.path.join(lib, dstrel)
             res['folders'] += 1
             res['videos'] += 1
-            scripts = pa._scripts_for_video(src, Path(vfile).stem, stems)
+            scripts = ps.scripts_for_video(src, Path(vfile).stem, stems)
             res['scripts'] += len(scripts)
             res['moves'].append(f'{m["src"]}/{vfile} -> {dstrel}')
             if dry_run:
                 continue
             for f in [os.path.join(src, vfile)] + scripts:
-                pa._move(f, os.path.join(dst, os.path.basename(f)))
+                ps.move(f, os.path.join(dst, os.path.basename(f)))
             _db_move_file(root, _rel(root, src), _rel(root, dst), vfile)
         if not dry_run and not os.listdir(src):
             os.rmdir(src)

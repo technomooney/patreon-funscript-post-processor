@@ -13,7 +13,6 @@ sys.path.insert(0, SCRIPTS)
 import action_log  # noqa: E402
 import bot_zip_import as bz  # noqa: E402
 import extract_variant_archives as eva  # noqa: E402
-from creator_scripts import pixeldrain_archives as pa  # noqa: E402
 
 ZW = '‌'
 
@@ -108,7 +107,7 @@ class ImportTests(unittest.TestCase):
     def run_import(self, dry=False):
         action_log.start('t', self.base, journal='t')
         try:
-            return bz.import_zip(self.base, self.lib, self.zip, self.ledger, lambda: None, pa, dry_run=dry,
+            return bz.import_zip(self.base, self.lib, self.zip, self.ledger, lambda: None, dry_run=dry,
                                  say=lambda *_: None)
         finally:
             action_log.finish()

@@ -34,7 +34,6 @@ import bot_zip_import as bz
 import folder_log
 import mega_video_sync as mvs
 import pize_layout as layout
-from creator_scripts import pixeldrain_archives as pa
 
 SCRIPT_ID = mvs.SCRIPT_ID
 MENU_LABEL = 'Funscript bot zip + Mega videos -> library'
@@ -45,7 +44,7 @@ MENU_DESCRIPTION = (
     'variants merge into the first; videos you already have (compressed or not) are never fetched again.'
 )
 
-LIB_DIRNAME = pa.LIB_DIRNAME
+LIB_DIRNAME = '_pixeldrain'
 LEDGER = '.bot_mega_ledger.json'
 
 
@@ -80,7 +79,7 @@ def _report_path(base_path: str) -> str:
 def _import_scripts(base_path, lib, ledger, save, src, interactive, update_changed, report):
     zip_path, temp = _fetch_zip(src, lib)
     try:
-        pre = bz.import_zip(base_path, lib, zip_path, ledger, save, pa, dry_run=True)
+        pre = bz.import_zip(base_path, lib, zip_path, ledger, save, dry_run=True)
         print(f'  zip: {pre["videos"]} video(s) with new scripts ({pre["entries"]} files; '
               f'{pre["new_folders"]} new package folder(s), {pre["existing_folders"]} existing), '
               f'{pre["unchanged"]} already imported.')
@@ -95,7 +94,7 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
         if interactive and (pre['entries'] or update_changed) and \
                 input('  Merge these scripts into the library now? (y/n, default y): ').strip().lower() == 'n':
             return None
-        r = bz.import_zip(base_path, lib, zip_path, ledger, save, pa)
+        r = bz.import_zip(base_path, lib, zip_path, ledger, save)
     finally:
         if temp:
             shutil.rmtree(os.path.dirname(zip_path), ignore_errors=True)
@@ -112,7 +111,7 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
 def _tidy_layout(base_path, lib, root, ledger, interactive, report):
     """Put every package where the layout says (see pize_layout) -- the old library on the first run, later whatever
     arrived in current/ that the zip has since filed. Asks first when run from the menu."""
-    pre = layout.tidy(base_path, lib, root, ledger, pa, dry_run=True)
+    pre = layout.tidy(base_path, lib, root, ledger, dry_run=True)
     for n in pre['notes']:
         print(f'  note: {n}')
     if not pre['moves']:
@@ -126,7 +125,7 @@ def _tidy_layout(base_path, lib, root, ledger, interactive, report):
             print(f'    ... and {len(pre["moves"]) - 8} more')
         if interactive and input('  Move them now? (y/n, default y): ').strip().lower() == 'n':
             return
-    r = layout.tidy(base_path, lib, root, ledger, pa)
+    r = layout.tidy(base_path, lib, root, ledger)
     report.append(f'LAYOUT: {len(r["moves"])} move(s), {r["fine"]} already fine')
     report += [f'  moved: {m}' for m in r['moves']]
     report += [f'  note: {n}' for n in r['notes']]

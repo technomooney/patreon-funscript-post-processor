@@ -13,7 +13,6 @@ import folder_log  # noqa: E402
 import library_db  # noqa: E402
 import pize_layout as layout  # noqa: E402
 import undo_last_action  # noqa: E402
-from creator_scripts import pixeldrain_archives as pa  # noqa: E402
 
 J = os.path.join
 
@@ -51,7 +50,7 @@ class LayoutTests(unittest.TestCase):
     def tidy(self, dry=False):
         action_log.start('t', self.base, journal='t')
         try:
-            return layout.tidy(self.base, self.lib, self.root, self.ledger, pa, dry_run=dry, say=lambda *_: None)
+            return layout.tidy(self.base, self.lib, self.root, self.ledger, dry_run=dry, say=lambda *_: None)
         finally:
             action_log.finish()
 

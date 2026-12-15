@@ -14,8 +14,7 @@ while the library keeps one flat folder per video and puts the variant in the fi
     _pixeldrain/<video name>/<video name>(medium).funscript, <video name>(medium).pitch.funscript, ...
 
 This module reads the zip's central directory (no extraction), skips every entry it has already imported (a ledger
-keyed by the entry's path + CRC), and hands the rest, grouped by video, to the pixeldrain_archives helpers (_folder_sets, _put, _move, _soft_delete) --
-the same journaled file operations the pixeldrain flow uses. A variant already there is replaced (old copy to
+keyed by the entry's path + CRC), and places the rest, grouped by video, with the journaled file operations of package_scripts. A variant already there is replaced (old copy to
 .trash), never silently overwritten.
 
 The variant tag is the variant folder's name, exactly ('(exciting)', '(Stimulating)', '(hight)' -- nothing is mapped
@@ -30,6 +29,8 @@ import unicodedata
 import urllib.request
 import zipfile
 from pathlib import Path
+
+import package_scripts as ps
 
 
 # Axis suffixes of a multi-axis script. The first five are the project-wide set; Lnip/Rnip/raw appear in Pize's
@@ -354,7 +355,7 @@ def _trash(base_path: str, path: str) -> None:
     action_log.record('soft_delete', orig_path=path, trash_path=dest)
 
 
-def _replace_set(pa, base_path: str, folder: str, file_stem: str, old: dict[str, str], new: dict[str, str],
+def _replace_set(base_path: str, folder: str, file_stem: str, old: dict[str, str], new: dict[str, str],
                  tag: str) -> int:
     """Put the bot's *new* variant set in place of *old* (the same variant already in the folder). Old files go to
     .trash (undo brings them back); old axes the bot has no counterpart for are kept, renamed to the tag's new
@@ -368,16 +369,16 @@ def _replace_set(pa, base_path: str, folder: str, file_stem: str, old: dict[str,
         elif os.path.exists(dst):
             _trash(base_path, dst)
             n += 1
-        pa._put(base_path, path, dst, True)
+        ps.put(path, dst, True)
     for axis, p in old.items():
         if axis not in new and os.path.exists(p):
             dst = os.path.join(folder, f'{file_stem}{tag}{axis}.funscript')
             if os.path.normcase(dst) != os.path.normcase(p) and not os.path.exists(dst):
-                pa._move(p, dst)
+                ps.move(p, dst)
     return n
 
 
-def _place_sets(pa, base_path: str, folder: str, file_stem: str, sets: dict, notes: list[str]) -> tuple[int, int, int]:
+def _place_sets(base_path: str, folder: str, file_stem: str, sets: dict, notes: list[str]) -> tuple[int, int, int]:
     """Put each incoming variant set (tag = the bot's folder name) into *folder*.
     Returns (files added, files replaced, files merged away).
 
@@ -397,14 +398,14 @@ def _place_sets(pa, base_path: str, folder: str, file_stem: str, sets: dict, not
         else:
             dropped.append((tag, keeper))
     for tag, s in kept:
-        existing = pa._folder_sets(folder, file_stem) if os.path.isdir(folder) else {}
+        existing = ps.folder_sets(folder, file_stem) if os.path.isdir(folder) else {}
         key = tag_key(tag)
         same = next((t for t in existing if tag_key(t) == key), None)
         if same is None and tag and '' in existing and same_set(existing[''], s):
             same = ''
             notes.append(f'{file_stem}: your untagged scripts are the {tag} variant -- renamed')
         if same is not None:
-            replaced += _replace_set(pa, base_path, folder, file_stem, existing[same], s, tag)
+            replaced += _replace_set(base_path, folder, file_stem, existing[same], s, tag)
             continue
         for axis, path in s.items():
             dst = os.path.join(folder, f'{file_stem}{tag}{axis}.funscript')
@@ -413,10 +414,10 @@ def _place_sets(pa, base_path: str, folder: str, file_stem: str, sets: dict, not
                 replaced += 1
             else:
                 added += 1
-            pa._put(base_path, path, dst, True)
+            ps.put(path, dst, True)
     for tag, keeper in dropped:
         notes.append(f'{file_stem}{tag} is identical to {file_stem}{keeper} -- merged into {keeper}')
-        existing = pa._folder_sets(folder, file_stem) if os.path.isdir(folder) else {}
+        existing = ps.folder_sets(folder, file_stem) if os.path.isdir(folder) else {}
         old = next((t for t in existing if tag_key(t) == tag_key(tag)), None)
         if old is not None and old != '' and tag_key(old) != tag_key(keeper):
             for p in existing[old].values():
@@ -426,11 +427,10 @@ def _place_sets(pa, base_path: str, folder: str, file_stem: str, sets: dict, not
     return added, replaced, merged
 
 
-def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, pa, dry_run: bool = False,
+def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, dry_run: bool = False,
                say=print) -> dict:
-    """Place every script of *zip_path* that the ledger has not seen. *pa* is the pixeldrain_archives module (its
-    place_scripts does the placing); *save*() persists the ledger after each video so Ctrl+C loses nothing.
-    Returns counts plus 'notes' (things worth reading)."""
+    """Place every script of *zip_path* that the ledger has not seen. *save*() persists the ledger after each video so
+    Ctrl+C loses nothing. Returns counts plus 'notes' (things worth reading)."""
     import downloadContent as dc
     if record_months(zip_path, ledger) and not dry_run:
         save()
@@ -476,7 +476,7 @@ def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, pa, 
                 axes[parsed['axis']] = path
             os.makedirs(folder, exist_ok=True)
             idx.add(stem, folder_name)
-            added, replaced, merged = _place_sets(pa, base_path, folder, file_stem, sets, res['notes'])
+            added, replaced, merged = _place_sets(base_path, folder, file_stem, sets, res['notes'])
             res['added'] += added
             res['replaced'] += replaced
             res['merged'] += merged
