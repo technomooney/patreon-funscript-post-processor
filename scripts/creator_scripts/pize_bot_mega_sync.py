@@ -70,10 +70,10 @@ def _report_path(base_path: str) -> str:
     return os.path.join(d, f'{SCRIPT_ID}_{datetime.datetime.now():%Y%m%d_%H%M%S}.log')
 
 
-def _import_scripts(base_path, lib, ledger, save, src, interactive, update_changed, report):
+def _import_scripts(base_path, lib, ledger, save, src, interactive, update_changed, report, root):
     zip_path, temp = _fetch_zip(src, lib)
     try:
-        pre = bz.import_zip(base_path, lib, zip_path, ledger, save, pa, dry_run=True)
+        pre = bz.import_zip(base_path, lib, zip_path, ledger, save, pa, dry_run=True, root=root)
         print(f'  zip: {pre["videos"]} video(s) with new scripts ({pre["entries"]} files; '
               f'{pre["new_folders"]} new package folder(s), {pre["existing_folders"]} existing), '
               f'{pre["unchanged"]} already imported.')
@@ -88,7 +88,7 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
         if interactive and (pre['entries'] or update_changed) and \
                 input('  Merge these scripts into the library now? (y/n, default y): ').strip().lower() == 'n':
             return None
-        r = bz.import_zip(base_path, lib, zip_path, ledger, save, pa)
+        r = bz.import_zip(base_path, lib, zip_path, ledger, save, pa, root=root)
     finally:
         if temp:
             shutil.rmtree(os.path.dirname(zip_path), ignore_errors=True)
@@ -175,7 +175,7 @@ def run(base_path: str, options: dict | None = None) -> None:
     try:
         if src:
             print('\n== Scripts ==')
-            _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report)
+            _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report, root)
         if do_mega:
             print('\n== Videos ==')
             tiers = options.get('mega_tiers')

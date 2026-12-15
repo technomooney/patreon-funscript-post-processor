@@ -141,8 +141,10 @@ def _walk(root_dir: str) -> list[str]:
 
 def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracted: str, archive_stem: str,
                  known: set[str], notes: list[str]) -> list[str]:
-    """Move the videos found in *extracted* beside their scripts. Never overwrites, never touches a video the library
-    already has. Returns the package-relative paths placed."""
+    """Move the videos found in *extracted* beside their scripts. A video whose scripts the bot zip has not filed
+    yet gets current/<name>/ -- the zip owns the year/month, and bot_zip_import moves the folder there once it files
+    the video. Never overwrites, never touches a video the library already has. Returns the package-relative paths
+    placed."""
     import downloadContent as dc
     vids = sorted(p for p in _walk(extracted) if dc._is_video_filename(os.path.basename(p)))
     placed = []
@@ -154,7 +156,7 @@ def place_videos(base_path: str, lib: str, root: str, idx: bz.LibIndex, extracte
             continue
         single = len(vids) == 1
         found = by_archive or by_video
-        folder_name = found[0] if found else bz.clean_filename(archive_stem if single else vstem)
+        folder_name = found[0] if found else bz.month_folder(None, archive_stem if single else vstem)
         file_stem = archive_stem if (single and by_archive) else vstem
         folder = os.path.join(lib, folder_name)
         dst = os.path.join(folder, bz.clean_filename(file_stem) + ext)

@@ -110,8 +110,25 @@ def clean_filename(name: str) -> str:
 # The library: which package folder does a video's script belong in?
 # ---------------------------------------------------------------------------
 
+CURRENT = 'current'
+
+
+def month_folder(month: str | None, stem: str) -> str:
+    """Where a brand-new video's folder goes, relative to the library: <year>/<month>/<video>, the bot zip's layout
+    (year and month spelled as the zip spells them, e.g. 2026/4). The month is the bot zip's to give: a video it has
+    not filed yet waits in current/<video>/ and is moved out by import_zip once the zip does file it."""
+    name = clean_filename(stem)
+    if not month:
+        return os.path.join(CURRENT, name)
+    return os.path.join(*[clean_filename(p) for p in month.split('/')], name)
+
+
 class LibIndex:
-    """Package folders under the library dir, found by package name or by the name of a video inside."""
+    """Package folders under the library dir, found by package name or by the name of a video inside.
+
+    A package is any folder that directly holds a video or a script, at any depth, so both the flat layout
+    (<lib>/<video>/) and the bot's (<lib>/<year>/<month>/<video>/) are found. Folders are named by their path
+    relative to the library."""
 
     def __init__(self, lib: str, is_video):
         self.lib = lib
@@ -121,15 +138,18 @@ class LibIndex:
         self.video_keys: set[str] = set()
         if not os.path.isdir(lib):
             return
-        for d in sorted(os.listdir(lib)):
-            full = os.path.join(lib, d)
-            if d.startswith('.') or d.startswith('_') or not os.path.isdir(full):
+        for dp, dirs, files in os.walk(lib):
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))
+            if dp == lib:
                 continue
-            self.by_package.setdefault(norm(d), d)
-            for f in sorted(os.listdir(full)):
-                if self._is_video(f):
-                    self.by_video.setdefault(norm(Path(f).stem), (d, Path(f).stem))
-                    self.video_keys.add(skey(Path(f).stem))
+            vids = sorted(f for f in files if self._is_video(f))
+            if not vids and not any(f.lower().endswith('.funscript') for f in files):
+                continue
+            rel = os.path.relpath(dp, lib)
+            self.by_package.setdefault(norm(os.path.basename(dp)), rel)
+            for f in vids:
+                self.by_video.setdefault(norm(Path(f).stem), (rel, Path(f).stem))
+                self.video_keys.add(skey(Path(f).stem))
 
     def find(self, stem: str) -> tuple[str, str | None] | None:
         """(package folder, the stem of the video already there or None) for a script stem, or None if new."""
@@ -144,6 +164,11 @@ class LibIndex:
     def has_video(self, stem: str) -> bool:
         """True when a video of exactly this name (strict key) is in some package."""
         return skey(stem) in self.video_keys
+
+    def refresh(self, old: str, new: str) -> None:
+        """A package folder moved from *old* to *new*: point every name that led to it at the new place."""
+        self.by_package = {k: (new if v == old else v) for k, v in self.by_package.items()}
+        self.by_video = {k: ((new, s) if f == old else (f, s)) for k, (f, s) in self.by_video.items()}
 
     def add_video(self, stem: str, folder: str) -> None:
         self.video_keys.add(skey(stem))
@@ -384,8 +409,49 @@ def _place_sets(pa, base_path: str, folder: str, file_stem: str, sets: dict, not
     return added, replaced, merged
 
 
+# Tables other tools key by a path under the library root, and the column that holds it. A table that does not exist
+# yet (its tool never ran here) has nothing to move. (library_db.py is a shared copy kept identical to the AV1
+# compressor's, so this lives here.)
+_PATH_TABLES = (('av1compressor_verify_checkpoint', 'enc'), ('av1compressor_verify_large', 'enc'))
+
+
+def move_folder_in_db(root: str, old_rel: str, new_rel: str, updated_by: str) -> int:
+    """Follow a folder moved on disk (old_rel -> new_rel, relative to *root*): its files and runs rows, and every
+    compressor checkpoint of a file under it, now point at the new place. Returns the files rows moved."""
+    import library_db
+    prefix = old_rel + os.sep
+    with library_db.db(root, write=True) as con:
+        n = con.execute('UPDATE files SET folder=?, updated_by=?, updated_at=? WHERE folder=?',
+                        (new_rel, updated_by, library_db._now(), old_rel)).rowcount
+        con.execute('UPDATE runs SET folder=? WHERE folder=?', (new_rel, old_rel))
+        have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table, col in _PATH_TABLES:
+            if table in have:
+                con.execute(f'UPDATE {table} SET {col}=? || substr({col}, ?) WHERE substr({col}, 1, ?)=?',
+                            (new_rel + os.sep, len(prefix) + 1, len(prefix), prefix))
+    return n
+
+
+def _relocate(base_path: str, lib: str, root: str | None, old: str, new: str, notes: list[str]) -> str:
+    """Move a package folder from *old* to *new* (relative to *lib*), journaled so undo moves it back, and follow it in
+    the library database. Returns the folder the package is in afterwards."""
+    import action_log
+    import library_db
+    src, dst = os.path.join(lib, old), os.path.join(lib, new)
+    if os.path.exists(dst):
+        notes.append(f'{old}: cannot move to {new} -- that folder exists; left in place')
+        return old
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    os.rename(src, dst)
+    action_log.record('rename', old_path=src, new_path=dst)
+    if root:
+        move_folder_in_db(root, library_db.rel_folder(root, src), library_db.rel_folder(root, dst), 'pize_bot_mega_sync')
+    notes.append(f'{old} -> {new} (the zip has filed it)')
+    return new
+
+
 def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, pa, dry_run: bool = False,
-               say=print) -> dict:
+               say=print, root: str | None = None) -> dict:
     """Place every script of *zip_path* that the ledger has not seen. *pa* is the pixeldrain_archives module (its
     place_scripts does the placing); *save*() persists the ledger after each video so Ctrl+C loses nothing.
     Returns counts plus 'notes' (things worth reading)."""
@@ -403,8 +469,17 @@ def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, pa, 
     try:
         for n, (stem, items) in enumerate(sorted(p['new'].items()), 1):
             found = idx.find(stem)
-            folder_name = found[0] if found else clean_filename(stem)
+            month = next((parsed['month'] for _, parsed in items if parsed['month']), None)
+            folder_name = found[0] if found else month_folder(month, stem)
             file_stem = (found[1] if found and found[1] else None) or stem
+            if found and month and folder_name.split(os.sep)[0] == CURRENT:
+                target = month_folder(month, os.path.basename(folder_name))
+                if dry_run:
+                    res['notes'].append(f'{folder_name} would move to {target}')
+                else:
+                    moved = _relocate(base_path, lib, root, folder_name, target, res['notes'])
+                    idx.refresh(folder_name, moved)
+                    folder_name = moved
             folder = os.path.join(lib, folder_name)
             res['existing_folders' if found else 'new_folders'] += 1
             if os.path.exists(os.path.join(folder, '.manual')):
