@@ -67,6 +67,26 @@ def scan(lib: str, is_video) -> dict[str, dict]:
     return out
 
 
+def prune_empty(lib: str) -> int:
+    """Remove empty current/ and year/month folders (a move or an undo leaves them behind). Nothing else is removed."""
+    n = 0
+    for top in sorted(os.listdir(lib)):
+        if top != bz.CURRENT and not bz._YEAR.match(top):
+            continue
+        for dp, dirs, files in os.walk(os.path.join(lib, top), topdown=False):
+            if not dirs and not files:
+                os.rmdir(dp)
+                n += 1
+            elif not files and not os.listdir(dp):
+                os.rmdir(dp)
+                n += 1
+        top_path = os.path.join(lib, top)
+        if os.path.isdir(top_path) and not os.listdir(top_path):
+            os.rmdir(top_path)
+            n += 1
+    return n
+
+
 def plan(lib: str, ledger: dict, is_video) -> dict:
     """What tidy() would move: {'moves': [...], 'notes': [...], 'fine': n}. A move is
     {'kind': 'folder', 'src', 'dst'} (the whole package folder is renamed) or
@@ -83,6 +103,8 @@ def plan(lib: str, ledger: dict, is_video) -> dict:
         if len(vids) <= 1:
             key = Path(vids[0]).stem if vids else os.path.basename(rel)
             dst = target_for(rel, key, bz.clean_filename(key), months)
+            if not vids and bz.norm(key) not in months:
+                dst = rel           # scripts only and the zip does not know them: nothing says where they belong
             if dst == rel:
                 fine += 1
             elif dst in claimed or dst in packages or os.path.exists(os.path.join(lib, dst)):
@@ -179,6 +201,7 @@ def tidy(base_path: str, lib: str, root: str, ledger: dict, pa, dry_run: bool = 
     if not os.path.isdir(lib):
         return res
     if not dry_run:
+        prune_empty(lib)
         n = reconcile_db(root, lib, dc._is_video_filename)
         if n:
             res['notes'].append(f'{n} library database row(s) re-pointed at where the video now is')

@@ -108,6 +108,14 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(self.names('2026', '6', 'Vid'), ['Vid.funscript', 'Vid.mp4'])
         self.assertFalse(os.path.exists(J(self.lib, 'current', 'Vid')))
 
+    def test_scripts_only_folder_the_zip_does_not_know_stays_where_it_is(self):
+        self.put('Leftovers', 'Orphan.funscript')
+        self.put('Known', 'Known.funscript')
+        self.month('Known', '2026/4')
+        self.tidy()
+        self.assertEqual(self.names('Leftovers'), ['Orphan.funscript'])
+        self.assertEqual(self.names('2026', '4', 'Known'), ['Known.funscript'])
+
     def test_second_run_changes_nothing(self):
         self.put('Vid', 'Vid.mp4')
         self.put('Coll', 'A.mp4', 'B.mp4')
@@ -185,6 +193,16 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(layout.reconcile_db(self.root, self.lib, lambda f: f.endswith('.mp4')), 3)
         row, = library_db.find_files(self.root, cur_name='Vid.mp4')
         self.assertEqual(row['folder'], J('_pixeldrain', 'Vid'))
+
+    def test_empty_month_folders_left_by_an_undo_are_removed_but_nothing_else(self):
+        os.makedirs(J(self.lib, '2026', '4', 'Gone'))
+        os.makedirs(J(self.lib, 'current'))
+        os.makedirs(J(self.lib, 'Unrelated empty'))
+        self.put('Vid', 'Vid.mp4')
+        self.tidy()
+        self.assertTrue(os.path.isfile(J(self.lib, 'current', 'Vid', 'Vid.mp4')))
+        self.assertFalse(os.path.exists(J(self.lib, '2026')))
+        self.assertTrue(os.path.isdir(J(self.lib, 'Unrelated empty')))
 
     def test_reconcile_leaves_a_video_found_in_two_places_alone(self):
         self.put('X', 'Same.mp4')
