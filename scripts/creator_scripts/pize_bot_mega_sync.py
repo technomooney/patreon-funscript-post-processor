@@ -36,6 +36,9 @@ import mega_video_sync as mvs
 import pize_layout as layout
 
 SCRIPT_ID = mvs.SCRIPT_ID
+# Pize's saved creator_config.json (download_script), unattended configs and last-run undo journals were written under the
+# ids of the pixeldrain plugin this one replaced; they keep working.
+LEGACY_IDS = ('pize_pixeldrain_archives', 'pixeldrain_archives')
 MENU_LABEL = 'Funscript bot zip + Mega videos -> library'
 MENU_DESCRIPTION = (
     'Merges the bot\'s script zip and the new videos of the Mega folder into _pixeldrain/<year>/<month>/<video>/ (current/\n'

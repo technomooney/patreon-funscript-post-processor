@@ -21,9 +21,9 @@ Keys:
                          extensions (".mp4", ...) sync_new_folders must never
                          copy into this creator's folders.
   pixeldrain_archive     {"dir": "!archive", "discord_channel": "archive", "latest_only": true}: this creator's
-                         pixeldrain archive is a share of loose files downloaded in full into <dir>, and the
-                         "Pixeldrain archives as source of truth" plugin empties post folders into it
-                         (loose_archive.py). Use with download_script "pixeldrain_archives".
+                         pixeldrain archive is a share of loose files downloaded in full into <dir>
+                         (loose_archive.py). The plugin that drove it (pixeldrain_archives) was removed when Pize
+                         moved to the Discord bot + Mega; nothing runs this mode now.
   discord_pixeldrain_links
                          subfolder name (or true for 'discord'): this creator's
                          pixeldrain links live in a Discord channel, so its

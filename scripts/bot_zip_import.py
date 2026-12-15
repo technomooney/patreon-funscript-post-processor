@@ -34,7 +34,7 @@ import package_scripts as ps
 
 
 # Axis suffixes of a multi-axis script. The first five are the project-wide set; Lnip/Rnip/raw appear in Pize's
-# library and bot zip (not in pixeldrain_archives._AXIS_SUFFIXES, which is shared by older tools, so kept local).
+# library and bot zip (kept local: extract_variant_archives' list is shared by older tools).
 AXES = ('.surge', '.pitch', '.roll', '.twist', '.sway', '.Lnip', '.Rnip', '.raw')
 _TAG_TAIL = re.compile(r'[(（]([^()（）]*)[)）]\s*$')
 _YEAR = re.compile(r'^\d{4}$')

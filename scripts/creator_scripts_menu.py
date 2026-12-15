@@ -258,19 +258,6 @@ def configure_flags(creator_folder: str) -> None:
             if input('  Apply these? (y/n, default n): ').strip().lower() == 'y':
                 cfg.update(recommended)
 
-    if cfg.get('download_script') and _is_id(chosen, 'pixeldrain_archives'):
-        cur = cfg.get('pixeldrain_archive')
-        print('\n  Is this creator\'s pixeldrain archive a share of LOOSE FILES that is downloaded in full into one')
-        print('  folder (e.g. BekScript), instead of password-protected archives linked from each post (e.g. Pize)?')
-        ans = input(f'  (y/n) [{"y" if cur else "n"}]: ').strip().lower() or ('y' if cur else 'n')
-        if ans == 'y':
-            cur = cur if isinstance(cur, dict) else {}
-            folder = input(f'  folder it is downloaded into [{cur.get("dir", "!archive")}]: ').strip() or cur.get('dir', '!archive')
-            cfg['pixeldrain_archive'] = {**cur, 'dir': folder}
-            print('  (Which Discord channel carries its link is set in the Discord channels section below.)')
-        else:
-            cfg.pop('pixeldrain_archive', None)
-
     _edit_channel_jobs(creator_folder, cfg)
 
     print()

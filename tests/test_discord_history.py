@@ -320,18 +320,18 @@ class ProgressTests(unittest.TestCase):
 
 
 class PluginRenameAliasTests(unittest.TestCase):
-    def test_old_pize_id_still_resolves_and_its_undo_journal_is_found(self):
+    def test_old_pize_ids_resolve_to_the_bot_and_mega_plugin_and_its_undo_journal_is_found(self):
         import creator_scripts_menu as csm
-        new = csm.load('pixeldrain_archives')
+        new = csm.load('pize_bot_mega_sync')
         self.assertIsNotNone(new)
         self.assertIs(csm.load('pize_pixeldrain_archives'), new)             # saved configs keep working
-        self.assertEqual(new.MENU_LABEL, 'Pixeldrain archives as source of truth')
+        self.assertIs(csm.load('pixeldrain_archives'), new)
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(csm.journal_id(new, tmp), 'pixeldrain_archives')           # nothing yet: the new name
+            self.assertEqual(csm.journal_id(new, tmp), 'pize_bot_mega_sync')            # nothing yet: the new name
             open(os.path.join(tmp, '.last_action.pize_pixeldrain_archives.json'), 'w').close()
             self.assertEqual(csm.journal_id(new, tmp), 'pize_pixeldrain_archives')      # an old run is still undoable
-            open(os.path.join(tmp, '.last_action.pixeldrain_archives.json'), 'w').close()
-            self.assertEqual(csm.journal_id(new, tmp), 'pixeldrain_archives')           # a newer run wins
+            open(os.path.join(tmp, '.last_action.pize_bot_mega_sync.json'), 'w').close()
+            self.assertEqual(csm.journal_id(new, tmp), 'pize_bot_mega_sync')            # a newer run wins
 
 
 if __name__ == '__main__':
