@@ -142,7 +142,10 @@ from downloadContent import (
 )
 
 _ARCHIVE_EXTS = ('.rar', '.zip', '.7z')
-_AXIS_SUFFIXES = ('.surge', '.pitch', '.roll', '.twist', '.sway')  # keep in sync with check_funscripts.py
+# The first five are shared with check_funscripts.py; '.Lnip'/'.Rnip'/'.raw' are extra axes Pize ships (already in the
+# library). Without them 'X.Lnip.funscript' reads as a script whose base name ends in '.Lnip', and a variant set
+# that has one is grouped wrongly (bot_zip_import keeps the same list, a test compares them).
+_AXIS_SUFFIXES = ('.surge', '.pitch', '.roll', '.twist', '.sway', '.Lnip', '.Rnip', '.raw')
 
 # Discord-fetched password history, keyed by creator — populated at most once
 # per creator per run (see extract_one), same rationale as downloadContent.
