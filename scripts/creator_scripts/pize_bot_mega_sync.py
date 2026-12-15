@@ -20,8 +20,8 @@ the MEGA folder is listed once and only files that match no library video are do
 The Mega folder link is read from the creator's Discord channel each run (it will change; Pize posts it only there): new
 messages are stored in the library database, the Mega folder links in them are tried newest first, and each link is settled
 once -- working, dead (gone/expired/blocked/empty) or not this creator's -- so a dead one is never asked about again (see
-mega_link_discovery). The same read records the newest passwords. A video that failed twice through the current link is
-skipped until the link changes. Pasting a link yourself still works and skips Discord.
+mega_link_discovery). The same read records the newest passwords. If two downloads in a row fail through the link, the
+run stops there (the link itself is broken) instead of trying every file. Pasting a link yourself still works and skips Discord.
 
 Rules (user's):
   * the variant tag is the variant folder's name exactly -- nothing mapped, merged or re-cased;
@@ -268,23 +268,18 @@ def run(base_path: str, options: dict | None = None) -> None:
                     return _choose_interactively(pl)
                 return mvs.choose(pl['candidates'], tiers, int(cap * 1e9) if cap else None)
 
-            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows,
-                                retry_failed=bool(options.get('retry_failed')))
+            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows)
             pl = r['plan']
             print(f'\n  videos: {len(r["placed"])} placed, {len(r["locked"])} locked (no known password), '
                   f'{len(r["failed"])} failed.')
             if r['stopped']:
                 print(f'  {r["stopped"]}')
-            if pl['broken']:
-                print(f'  {len(pl["broken"])} file(s) failed twice through this link and are skipped until the link '
-                      f'changes (listed in the report).')
             report.append(f'VIDEOS from {link}: placed {len(r["placed"])}, locked {len(r["locked"])}, '
                           f'failed {len(r["failed"])}, already in library {pl["present"]}, unreadable names '
                           f'{pl["unreadable"]}')
             report += [f'  placed: {p}' for p in r['placed']]
             report += [f'  locked: {p}' for p in r['locked']]
             report += [f'  failed: {p}' for p in r['failed']]
-            report += [f'  failed before, skipped: {p}' for p in pl['broken']]
             report += [f'  note: {n}' for n in r['notes']]
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
         if options.get('organize', True):
