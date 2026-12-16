@@ -243,8 +243,10 @@ def new_ledger() -> dict:
     """scripts: zip entry -> what was placed; mega: node handle -> outcome; settings: remembered zip/link;
     months: video name key (norm) -> the year/month folders the zip files it under, earliest first;
     mega_months: the same from the Mega folder's paths (mega_match), which wins because the videos come from there;
-    links: Mega folder link -> 'ok' / 'dead' / 'foreign' (mega_link_discovery), so a dead one is asked about once."""
-    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}, 'links': {}}
+    links: Mega folder link -> 'ok' / 'dead' / 'foreign' (mega_link_discovery), so a dead one is asked about once;
+    aliases: zip stem -> {'folder', 'stem'} of the video folder its scripts were confirmed to belong to although the names differ
+    (script_reconcile), so a later re-import of that stem goes there instead of making the script-only folder again."""
+    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}, 'links': {}, 'aliases': {}}
 
 
 def load_ledger(path: str) -> dict:
@@ -362,7 +364,7 @@ def _trash(base_path: str, path: str) -> None:
 
 
 def _replace_set(base_path: str, folder: str, file_stem: str, old: dict[str, str], new: dict[str, str],
-                 tag: str) -> int:
+                 tag: str, from_scratch: bool = True) -> int:
     """Put the bot's *new* variant set in place of *old* (the same variant already in the folder). Old files go to
     .trash (undo brings them back); old axes the bot has no counterpart for are kept, renamed to the tag's new
     spelling so the set stays together. Returns files replaced."""
@@ -375,7 +377,7 @@ def _replace_set(base_path: str, folder: str, file_stem: str, old: dict[str, str
         elif os.path.exists(dst):
             _trash(base_path, dst)
             n += 1
-        ps.put(path, dst, True)
+        ps.put(path, dst, from_scratch)
     for axis, p in old.items():
         if axis not in new and os.path.exists(p):
             dst = os.path.join(folder, f'{file_stem}{tag}{axis}.funscript')
@@ -384,7 +386,8 @@ def _replace_set(base_path: str, folder: str, file_stem: str, old: dict[str, str
     return n
 
 
-def _place_sets(base_path: str, folder: str, file_stem: str, sets: dict, notes: list[str]) -> tuple[int, int, int]:
+def _place_sets(base_path: str, folder: str, file_stem: str, sets: dict, notes: list[str],
+                from_scratch: bool = True) -> tuple[int, int, int]:
     """Put each incoming variant set (tag = the bot's folder name) into *folder*.
     Returns (files added, files replaced, files merged away).
 
@@ -392,7 +395,9 @@ def _place_sets(base_path: str, folder: str, file_stem: str, sets: dict, notes: 
       soothing order stays, the others are dropped -- and so is any older copy of a dropped variant in the folder;
     - the same variant already there (same tag ignoring invisible characters/capitals) is replaced by the bot's;
     - a set matching YOUR untagged scripts replaces them, under the variant's name;
-    - otherwise it is added."""
+    - otherwise it is added.
+    *from_scratch*: the incoming files are new (a scratch folder; undo deletes them). False when they are library files being
+    moved from another folder (undo moves them back)."""
     added = replaced = merged = 0
     kept: list[tuple[str, dict]] = []
     dropped: list[tuple[str, str]] = []
@@ -411,7 +416,7 @@ def _place_sets(base_path: str, folder: str, file_stem: str, sets: dict, notes: 
             same = ''
             notes.append(f'{file_stem}: your untagged scripts are the {tag} variant -- renamed')
         if same is not None:
-            replaced += _replace_set(base_path, folder, file_stem, existing[same], s, tag)
+            replaced += _replace_set(base_path, folder, file_stem, existing[same], s, tag, from_scratch)
             continue
         for axis, path in s.items():
             dst = os.path.join(folder, f'{file_stem}{tag}{axis}.funscript')
@@ -420,7 +425,7 @@ def _place_sets(base_path: str, folder: str, file_stem: str, sets: dict, notes: 
                 replaced += 1
             else:
                 added += 1
-            ps.put(path, dst, True)
+            ps.put(path, dst, from_scratch)
     for tag, keeper in dropped:
         notes.append(f'{file_stem}{tag} is identical to {file_stem}{keeper} -- merged into {keeper}')
         existing = ps.folder_sets(folder, file_stem) if os.path.isdir(folder) else {}
@@ -453,6 +458,9 @@ def import_zip(base_path: str, lib: str, zip_path: str, ledger: dict, save, dry_
     try:
         for n, (stem, items) in enumerate(sorted(p['new'].items()), 1):
             found = idx.find(stem)
+            alias = ledger.get('aliases', {}).get(stem)
+            if found is None and alias and os.path.isdir(os.path.join(lib, alias['folder'])):
+                found = (alias['folder'], alias['stem'])
             month = next((parsed['month'] for _, parsed in items if parsed['month']), UNDATED)
             folder_name = found[0] if found else month_folder(month, stem)
             file_stem = (found[1] if found and found[1] else None) or stem

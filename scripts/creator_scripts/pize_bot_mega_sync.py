@@ -43,6 +43,7 @@ import folder_log
 from creator_scripts.pize import mega_link_discovery as mld
 from creator_scripts.pize import mega_video_sync as mvs
 from creator_scripts.pize import pize_layout as layout
+from creator_scripts.pize import script_reconcile as reconcile
 
 SCRIPT_ID = mvs.SCRIPT_ID
 # Pize's saved creator_config.json (download_script), unattended configs and last-run undo journals were written under the
@@ -118,6 +119,26 @@ def _import_scripts(base_path, lib, ledger, save, src, interactive, update_chang
     report += [f'  .manual folder skipped: {m}' for m in r['manual']]
     report += [f'  changed on the bot, left alone: {c}' for c in r['changed']]
     return r
+
+
+def _reconcile_scripts(base_path, lib, ledger, save, report):
+    """Scripts that landed in a folder of their own although their video is in a near-named folder (see script_reconcile)."""
+    import check_funscripts as cf
+    import downloadContent as dc
+    res = reconcile.reconcile(base_path, lib, dc._is_video_filename, dc._video_duration, cf._funscript_duration, ledger, save)
+    for src, dst, n in res['moved']:
+        print(f'  {n} script(s) of "{os.path.basename(src)}" belong to the video in "{dst}" (names differ by deleted words only, '
+              'lengths fit) -- moved')
+        report.append(f'RECONCILED {src} -> {dst} ({n} files)')
+    for folder, why in res['review']:
+        print(f'  REVIEW "{folder}": {why}')
+        report.append(f'REVIEW script-only folder {folder}: {why}')
+    if res['waiting']:
+        print(f'  {len(res["waiting"])} script folder(s) have no video of a similar name yet (waiting for their video).')
+        report += [f'WAITING for a video: {f}' for f in res['waiting']]
+    report += [f'  note: {n}' for n in res['notes']]
+    if not (res['moved'] or res['review'] or res['waiting']):
+        print('  every script folder has its video.')
 
 
 def _tidy_layout(base_path, lib, root, ledger, interactive, report):
@@ -339,6 +360,8 @@ def run(base_path: str, options: dict | None = None) -> None:
             report += [f'  failed: {p}' for p in r['failed']]
             report += [f'  note: {n}' for n in r['notes']]
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
+        print('\n== Scripts without a video ==')
+        _reconcile_scripts(base_path, lib, ledger, save, report)
         if options.get('organize', True):
             print('\n== Library layout ==')
             _tidy_layout(base_path, lib, root, ledger, interactive, report)
