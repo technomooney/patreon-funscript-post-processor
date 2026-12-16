@@ -28,13 +28,12 @@ import time
 import urllib.error
 
 import external_log
+import mega_public
 from creator_scripts.pize import mega_match as mm
 
 ARCHIVE_EXTS = ('.7z', '.zip', '.rar')
 _LINK = re.compile(r'https?://(?:www\.)?mega\.(?:nz|co\.nz)/folder/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)')
-PERMANENT_CODES = {-2, -5, -8, -9, -11, -14, -15, -16}   # bad args, failed permanently, expired, not found, denied, bad key,
-#   "bad session" (OBSERVED LIVE 2026-12-15: a folder handle MEGA does not know answers [-15] to the anonymous listing, which
-#   uses no session -- so here it means "no such folder"), blocked
+PERMANENT_CODES = mega_public.GONE_CODES   # MEGA's "dead for good" answers (the list and why: mega_public)
 RETRY_LATER_CODES = {-1, -3, -4, -13, -17, -18, -19, -22, -23, -24}   # internal, again, rate limit, incomplete, over quota,
 #   temporarily unavailable, too many connections, ...   (-6 is deliberately not here: see the module docstring)
 STRIKES_TO_DEAD = 3
@@ -44,7 +43,7 @@ MAX_CHECKS = 3                      # new candidates asked about per run, newest
 def canonical(url: str) -> str | None:
     """https://mega.nz/folder/<id>#<key> for any spelling of a folder link (a /file/ or sub-folder tail is dropped)."""
     m = _LINK.search(url or '')
-    return f'https://mega.nz/folder/{m.group(1)}#{m.group(2)}' if m else None
+    return mega_public.folder_url(m.group(1), m.group(2)) if m else None
 
 
 def folder_links(messages: list[dict]) -> list[dict]:

@@ -26,6 +26,7 @@ class ForegroundTests(unittest.TestCase):
         self.dir = self._tmp.name
         self.cd = mega_cooldown.Cooldown([300, 900])
         dc._mega_takedown_streak = 0
+        dc._mega_live_links.clear()
         self.status = mock.patch.object(mega_public, 'link_status', return_value=('unknown', None)).start()   # no network in tests
         self.addCleanup(mock.patch.stopall)
         for p in (mock.patch.object(dc, '_mega_cooldown', self.cd),
@@ -50,6 +51,18 @@ class ForegroundTests(unittest.TestCase):
         self.assertIn('-m', folder_cmd)
         self.assertEqual(inner_cmd[-1], self.dir + os.sep)
         self.assertNotIn('-m', inner_cmd)
+
+    def test_the_background_retry_saves_a_file_link_inside_the_folder_too(self):
+        # it used to build its own command, without the trailing separator, so a retried file link landed in "<dir> (1)"
+        w = dc._MegaWorker()
+        job = {'link': 'https://mega.nz/folder/AbCdEfGh#key/file/NodeHndl', 'download_dir': self.dir, 'basename': 'x',
+               'total': 2, 'delays': [0]}
+        with mock.patch.object(dc, '_run_mega_get_polling', return_value=finished(0)) as run, \
+                mock.patch.object(dc.external_log, 'record_result'):
+            w._run_locked(job)
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[-1], self.dir + os.sep)
+        self.assertNotIn('-m', cmd)
 
     def test_exit_6_starts_a_pause_and_defers(self):
         with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)) as run:
@@ -85,6 +98,15 @@ class ForegroundTests(unittest.TestCase):
             with self.assertRaises(dc.MegaRateLimitedError):
                 dc.download_mega(None, URL, self.dir)
         self.assertGreater(self.cd.remaining(), 0)
+
+    def test_a_live_link_is_asked_about_once_not_on_every_rate_limited_retry(self):
+        self.status.return_value = ('live', None)
+        with mock.patch.object(dc.subprocess, 'run', return_value=finished(6)):
+            for _ in range(3):
+                self.cd._until = 0
+                with self.assertRaises(dc.MegaRateLimitedError):
+                    dc.download_mega(None, URL, self.dir)
+        self.assertEqual(self.status.call_count, 1)
 
     def test_after_three_takedowns_in_a_row_the_answer_is_no_longer_believed(self):
         # a real rate limit may answer the metadata question with -6 too: then treat it as the limit it probably is

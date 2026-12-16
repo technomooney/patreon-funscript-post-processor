@@ -4890,6 +4890,7 @@ def _mega_dir_size(download_dir: str) -> int:
 
 _MEGA_TAKEDOWN_STREAK_LIMIT = 3     # taken-down answers in a row (nothing answered normally between) before they stop being believed
 _mega_takedown_streak = 0
+_mega_live_links: set[str] = set()   # links MEGA said are live this run: a rate-limited retry does not ask again
 
 
 def _mega_exit6_status(url: str) -> str:
@@ -4900,18 +4901,50 @@ def _mega_exit6_status(url: str) -> str:
     global _mega_takedown_streak
     if _mega_takedown_streak >= _MEGA_TAKEDOWN_STREAK_LIMIT:
         return 'streak'
+    if url in _mega_live_links:
+        _mega_takedown_streak = 0
+        return 'live'
     status, code = mega_public.link_status(url)
     external_log.record('mega-api', 'verdict', code, target=url, note=f'link status after mega-get exit 6: {status}')
-    if status in ('taken_down', 'gone'):
+    if status == 'live':
+        _mega_live_links.add(url)
+    if status in mega_public.DEAD_STATUSES:
         _mega_takedown_streak += 1
     else:
         _mega_takedown_streak = 0
     return status
 
 
-def _mega_answered_normally() -> None:
+def _mega_answered() -> None:
+    """mega-get got a normal answer from MEGA: the rate-limit cooldown's test passed and takedown answers count from zero."""
     global _mega_takedown_streak
+    _mega_cooldown.ok()
     _mega_takedown_streak = 0
+
+
+def _mega_get_cmd(mega_get: str, url: str, download_dir: str) -> list[str]:
+    """The mega-get command for *url* into *download_dir*, the same for the first try and the background retries.
+
+    -m: for a FOLDER link, merge into an existing destination folder instead of re-downloading everything from scratch.
+    Matters when a large folder download (e.g. one of Pize's monthly mega FOLDER bundles, see _mega_flatten_folders) times
+    out partway through and gets retried -- without -m, mega-get would re-fetch the whole folder since
+    _mega_flatten_folders already renamed the partial one away.
+
+    Deliberately NOT applied to file links -- verified live that it breaks file dedup: mega-get normally recognizes an
+    already-downloaded file (by content) and does nothing, but with -m against a directory that already has content, it
+    instead created a duplicate sibling FILE one level above download_dir (literally "<download_dir> (1)"), invisible to
+    the before/after os.listdir(download_dir) diff the callers rely on to detect what was downloaded.
+
+    A FILE link needs the trailing separator on the destination: verified live (MEGAcmd, 2026-12-15) that
+    `mega-get <file link> <empty existing dir>` saves the whole file as a sibling named "<dir> (1)" (no real name, no
+    extension, nothing inside the dir), while `<dir>/` saves it inside under its real name. Folder links are left as they
+    were (they are saved inside, as <dir>/<folder name>)."""
+    whole_folder = mega_public.is_whole_folder(url)
+    cmd = [mega_get] + (['-m'] if whole_folder else [])
+    password = _mega_link_passwords.get(url)
+    if password:
+        cmd.append(f'--password={password}')
+    return cmd + [url, download_dir if whole_folder else os.path.join(download_dir, '')]
 
 
 def _run_mega_get_polling(cmd: list[str], download_dir: str) -> subprocess.CompletedProcess:
@@ -5059,25 +5092,24 @@ class _MegaWorker:
         finally:
             _mega_get_lock.release()
 
+    def _put(self, job: dict, success: bool, before: set, **extra) -> None:
+        """Hand a finished job's outcome to drain_results."""
+        self._results.put({'success': success, 'link': job['link'], 'download_dir': job['download_dir'],
+                           'basename': job['basename'], 'before': before, **extra})
+
     def _run_locked(self, job: dict) -> None:
         if self._abort.is_set():
             return
         mega_get = shutil.which('mega-get')
         if not mega_get:
-            self._results.put({'success': False, 'link': job['link'],
-                               'download_dir': job['download_dir'], 'basename': job['basename'],
-                               'before': set()})
+            self._put(job, False, set())
             return
 
         attempt_num = job['total'] - len(job['delays']) + 1
         self._log(f'{job["basename"]}: running mega-get (attempt {attempt_num}/{job["total"]})...')
         before = set(os.listdir(job['download_dir']))
 
-        cmd = [mega_get]
-        password = _mega_link_passwords.get(job['link'])
-        if password:
-            cmd.append(f'--password={password}')
-        cmd += [job['link'], job['download_dir']]
+        cmd = _mega_get_cmd(mega_get, job['link'], job['download_dir'])
 
         try:
             _mega_cooldown.begin_attempt()
@@ -5087,33 +5119,24 @@ class _MegaWorker:
             external_log.record_result('mega-get', result, job['link'], note='background retry')
         except OSError as e:
             self._log(f'{job["basename"]}: OS error: {e}')
-            self._results.put({'success': False, 'link': job['link'],
-                               'download_dir': job['download_dir'], 'basename': job['basename'],
-                               'filename': _mega_filename_hint(job['download_dir'], before),
-                               'before': before})
+            self._put(job, False, before, filename=_mega_filename_hint(job['download_dir'], before))
             return
 
         if result.returncode in _MEGA_ANSWERED:
-            _mega_cooldown.ok()
-            _mega_answered_normally()
+            _mega_answered()
         if result.returncode == 0:
             self._log(f'{job["basename"]}: succeeded!')
-            self._results.put({'success': True, 'link': job['link'],
-                               'download_dir': job['download_dir'], 'basename': job['basename'],
-                               'before': before})
+            self._put(job, True, before)
             return
 
         err = _safe(result.stderr.strip()) if result.stderr else '(no output)'
         next_delays = job['delays'][1:]
-        link_status = None
         if result.returncode == _MEGA_RATE_LIMIT_EXIT:
             link_status = _mega_exit6_status(job['link'])
-            if link_status in ('taken_down', 'gone'):
+            if link_status in mega_public.DEAD_STATUSES:
                 self._log(f'{job["basename"]}: taken down or its account suspended -- not a rate limit, giving up on it')
-                self._results.put({'success': False, 'link': job['link'],
-                                   'download_dir': job['download_dir'], 'basename': job['basename'],
-                                   'filename': _mega_filename_hint(job['download_dir'], before, result.stdout),
-                                   'before': before, 'exit_code': result.returncode, 'link_status': link_status})
+                self._put(job, False, before, filename=_mega_filename_hint(job['download_dir'], before, result.stdout),
+                          exit_code=result.returncode, link_status=link_status)
                 return
             wait = _mega_cooldown.hit()     # the whole app pauses, not just this job
             self._log(f'{job["basename"]}: still rate limited -- every mega-get now waits {wait // 60} min')
@@ -5125,9 +5148,7 @@ class _MegaWorker:
 
         hint = _mega_filename_hint(job['download_dir'], before, result.stdout)
         self._log(f'{job["basename"]}: failed (exit {result.returncode}): {err}')
-        self._results.put({'success': False, 'link': job['link'],
-                           'download_dir': job['download_dir'], 'basename': job['basename'],
-                           'filename': hint, 'before': before, 'exit_code': result.returncode})
+        self._put(job, False, before, filename=hint, exit_code=result.returncode)
 
     def drain_results(self) -> list[dict]:
         results = []
@@ -5216,35 +5237,8 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
     _last_mega_filename_hint = 'unknown'
     before = set(os.listdir(download_dir))
 
-    # -m: for a FOLDER link, merge into an existing destination folder instead
-    # of re-downloading everything from scratch. Matters when a large folder
-    # download (e.g. one of Pize's monthly mega FOLDER bundles, see
-    # _mega_flatten_folders) times out partway through and gets retried —
-    # without -m, mega-get would re-fetch the whole folder since
-    # _mega_flatten_folders already renamed the partial one away.
-    #
-    # Deliberately NOT applied to file links — verified live that it breaks
-    # file dedup: mega-get normally recognizes an already-downloaded file (by
-    # content) and does nothing, but with -m against a directory that already
-    # has content, it instead created a duplicate sibling FILE one level
-    # above download_dir (literally "<download_dir> (1)"), invisible to the
-    # before/after os.listdir(download_dir) diff this function relies on to
-    # detect what was downloaded. Confirmed absent without -m.
-    parsed = urlparse(url)
-    # A whole folder is /folder/<id>#<key>; ONE file inside a folder is /folder/<id>#<key>/file/<handle> (the tail sits in
-    # the fragment) and behaves like a file link.
-    whole_folder = '/folder/' in parsed.path and '/file/' not in parsed.fragment
-    cmd = [mega_get]
-    if whole_folder:
-        cmd.append('-m')
+    cmd = _mega_get_cmd(mega_get, url, download_dir)
     password = _mega_link_passwords.get(url)
-    if password:
-        cmd.append(f'--password={password}')
-    # A FILE link needs the trailing separator on the destination: verified live (MEGAcmd, 2026-12-15) that
-    # `mega-get <file link> <empty existing dir>` saves the whole file as a sibling named "<dir> (1)" (no real name, no
-    # extension, nothing inside the dir), while `<dir>/` saves it inside under its real name. Folder links are left as
-    # they were (they are saved inside, as <dir>/<folder name>).
-    cmd += [url, download_dir if whole_folder else os.path.join(download_dir, '')]
 
     with _mega_get_lock:
         # (checked inside the lock: the worker may have been rate limited while we waited for it)
@@ -5279,8 +5273,7 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
             print(f'  [mega.nz] {_safe(line)}')
 
     if result.returncode in _MEGA_ANSWERED:
-        _mega_cooldown.ok()
-        _mega_answered_normally()
+        _mega_answered()
     if result.returncode == 0:
         global _last_download_skipped
         _mega_flatten_folders(download_dir, before)
@@ -5294,7 +5287,7 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
     if result.returncode == _MEGA_RATE_LIMIT_EXIT:
         _last_mega_filename_hint = _mega_filename_hint(download_dir, before, result.stdout)
         _status = _mega_exit6_status(url)
-        if _status in ('taken_down', 'gone'):
+        if _status in mega_public.DEAD_STATUSES:
             # Exit 6 is also what a removed link answers: no pause, no retry, and the cooldown's test (the first attempt after
             # a pause) is left undecided instead of being counted as "still limited".
             print('  [mega.nz] this link was taken down or its account suspended (MEGA answers: removed for breaching '
