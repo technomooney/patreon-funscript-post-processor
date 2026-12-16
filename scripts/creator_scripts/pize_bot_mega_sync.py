@@ -51,12 +51,13 @@ SCRIPT_ID = mvs.SCRIPT_ID
 # Pize's saved creator_config.json (download_script), unattended configs and last-run undo journals were written under the
 # ids of the pixeldrain plugin this one replaced; they keep working.
 LEGACY_IDS = ('pize_pixeldrain_archives', 'pixeldrain_archives')
-MENU_LABEL = 'Funscript bot zip + Mega videos -> library'
+MENU_LABEL = 'Pize: script bot zip + Mega videos + Patreon post videos -> library'
 MENU_DESCRIPTION = (
-    'Merges the bot\'s script zip and the new videos of the Mega folder into <year>/<month>/<video>/ (undated/\n'
-    'or current/ when no month is known), only what is new since last time, and files what has been dated since.\n'
-    'Tags = the bot\'s folder names; bot scripts replace old copies (old ones to .trash); identical\n'
-    'variants merge into the first; videos you already have (compressed or not) are never fetched again.'
+    'Pize only. Merges the Discord bot\'s script zip and the new videos of the Mega folder into <year>/<month>/<video>/\n'
+    '(undated/ or current/ when no month is known), only what is new since last time, and files what has been dated since.\n'
+    'Tags = the bot\'s folder names; bot scripts replace old copies (old ones to .trash); identical variants merge into the\n'
+    'first; videos you already have (compressed or not) are never fetched again. Scripts still without a video get it from\n'
+    'their Patreon post (best version up to MAX_RESOLUTION, kept only when its length fits the scripts).'
 )
 
 POST_VIDEOS_RUN = 'pize_post_videos'   # the downloader's run name for the post-videos step (resume state, report name)
