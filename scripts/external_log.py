@@ -176,15 +176,15 @@ def run(cmd, *, tool: str | None = None, target: str = '', note: str = '', **kwa
 # Reading it back
 # ---------------------------------------------------------------------------
 
-def summary(limit: int = 25) -> list[dict]:
-    """Per tool / exit code / message: how many times, first and last seen, newest first."""
+def summary(limit: int = 25, tool: str | None = None) -> list[dict]:
+    """Per tool / exit code / message: how many times, first and last seen, newest first (only *tool*'s when given)."""
     con = _connect()
     try:
         rows = con.execute(
             'SELECT tool, outcome, exit_code, SUBSTR(stderr, -160) AS message, SUM(repeats) AS times, '
             'MIN(at) AS first_seen, MAX(last_at) AS last_seen, COUNT(DISTINCT target) AS targets '
-            'FROM external_events GROUP BY tool, outcome, exit_code, SUBSTR(stderr, -160) '
-            'ORDER BY last_seen DESC LIMIT ?', (limit,)).fetchall()
+            'FROM external_events' + (' WHERE tool=?' if tool else '') + ' GROUP BY tool, outcome, exit_code, SUBSTR(stderr, -160) '
+            'ORDER BY last_seen DESC LIMIT ?', ((tool, limit) if tool else (limit,))).fetchall()
         return [dict(r) for r in rows]
     finally:
         con.close()
@@ -198,25 +198,19 @@ def _main() -> None:
     a = ap.parse_args()
     con = _connect()
     try:
-        total = con.execute('SELECT COALESCE(SUM(repeats), 0) FROM external_events').fetchone()[0]
-    finally:
-        con.close()
-    if a.recent:
-        con = _connect()
-        try:
+        if a.recent:
             q = 'SELECT * FROM external_events' + (' WHERE tool=?' if a.tool else '') + ' ORDER BY id DESC LIMIT ?'
             for r in con.execute(q, ((a.tool, a.recent) if a.tool else (a.recent,))):
                 print(f'{r["last_at"]}  {r["tool"]}  {r["outcome"]}  exit={r["exit_code"]}  x{r["repeats"]}  {r["target"]}')
                 for label in ('stderr', 'stdout', 'note'):
                     if r[label]:
                         print(f'    {label}: {r[label][-400:]}')
-        finally:
-            con.close()
-        return
+            return
+        total = con.execute('SELECT COALESCE(SUM(repeats), 0) FROM external_events').fetchone()[0]
+    finally:
+        con.close()
     print(f'{total} recorded failure(s) in total.')
-    for r in summary(200):
-        if a.tool and r['tool'] != a.tool:
-            continue
+    for r in summary(200, a.tool):
         print(f'  {r["last_seen"]}  {r["tool"]:10} {r["outcome"]:11} exit={r["exit_code"]!s:5} x{r["times"]:<4} '
               f'({r["targets"]} target(s), since {r["first_seen"][:10]})  {r["message"].strip()[-120:]!r}')
 
