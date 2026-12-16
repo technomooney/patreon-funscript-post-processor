@@ -25,6 +25,7 @@ its scripts is kept for review, never trashed (user: a script may just have no p
 """
 import os
 import re
+from pathlib import Path
 from urllib.parse import urlparse
 
 from creator_scripts.pize import bot_zip_import as bz
@@ -118,6 +119,42 @@ def length_verdict(script_seconds: list[float], video_seconds: float) -> tuple[s
     return 'fits', ''
 
 
+LOOP_CORRELATION = 0.9   # scripts whose motion repeats this closely at the video's length are a loop of it
+
+
+def _loops_every(folder: str, names: list[str], period: float) -> bool:
+    """Do the main scripts repeat with *period* seconds (the video's length)? A script made for a short animation played on
+    repeat runs far past the clip's end (live: 'annie and zoey', 300 s of script for a 42 s clip, repeating every 10.5 s)."""
+    import bisect
+    import json
+    import statistics
+    mains = [f for f in names if f.lower().endswith('.funscript') and bz.split_axis(Path(f).stem)[1] == '']
+    for f in mains:
+        try:
+            with open(os.path.join(folder, f), encoding='utf-8') as fh:
+                acts = sorted((a['at'] / 1000, a['pos']) for a in json.load(fh)['actions'])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if len(acts) < 4 or acts[-1][0] < 2 * period:
+            continue
+        t = [a[0] for a in acts]
+
+        def pos(x):
+            i = bisect.bisect_left(t, x)
+            if i <= 0 or i >= len(t):
+                return acts[0][1] if i <= 0 else acts[-1][1]
+            (t0, p0), (t1, p1) = acts[i - 1], acts[i]
+            return p0 + (p1 - p0) * (x - t0) / ((t1 - t0) or 1)
+        grid = [pos(i / 10) for i in range(int(t[-1] * 10))]
+        lag = int(round(period * 10))
+        try:
+            if statistics.correlation(grid[:-lag], grid[lag:]) >= LOOP_CORRELATION:
+                return True
+        except statistics.StatisticsError:
+            continue
+    return False
+
+
 def settle(base_path: str, folder: str, stem: str, before: set, is_video, video_seconds, script_seconds) -> dict:
     """After one download into package *folder* (*before* = its file names beforehand): keep the video the scripts fit, named
     after them (*stem* + its extension); move the ones a script runs past (length_verdict 'wrong') to .trash. A video that
@@ -134,7 +171,11 @@ def settle(base_path: str, folder: str, stem: str, before: set, is_video, video_
             res['unsure'].append((f, "the video's length could not be read" if not seconds else 'the scripts have no length'))
             continue
         kind, why = length_verdict(lengths, seconds)
-        if kind == 'fits':
+        if kind == 'wrong' and _loops_every(folder, names, seconds):
+            kind, why = 'loop', why + f', but the scripts repeat every {seconds:.1f} s: a loop of this video'
+        if kind == 'loop':
+            res['unsure'].append((f, why + ' -- kept'))
+        elif kind == 'fits':
             fits.append(f)
         elif kind == 'longer':
             res['unsure'].append((f, why + ' -- kept: a script without a point at the very end looks like this too'))

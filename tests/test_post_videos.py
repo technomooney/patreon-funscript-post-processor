@@ -233,6 +233,40 @@ class SettleTests(unittest.TestCase):
         self.assertFalse(os.path.exists(J(self.pkg, 'b949e23af125055e.mp4')))
         self.assertIn('soft_delete', {e['op'] for e in action_log._entries})
 
+    def loop_script(self, name, period, total):
+        import json
+        acts, t = [], 0
+        while t <= total * 1000:
+            phase = (t % int(period * 1000)) / (period * 1000)
+            acts.append({'at': t, 'pos': int(100 * phase) if phase < 0.5 else int(100 * (1 - phase))})
+            t += 250
+        with open(J(self.pkg, name), 'w') as f:
+            json.dump({'actions': acts}, f)
+
+    def test_a_loop_script_for_a_short_clip_is_not_the_wrong_video(self):
+        # live case: 300 s of script for a 42 s clip played on repeat
+        for f in os.listdir(self.pkg):
+            os.remove(J(self.pkg, f))
+        self.loop_script('serina.funscript', 10.5, 300)
+        LENGTHS.clear()
+        LENGTHS.update({'serina.funscript': 300.0, 'clip.mp4': 42.0})
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'clip.mp4'))
+        r = self.settle(before)
+        self.assertEqual((r['wrong'], [n for n, _ in r['unsure']]), ([], ['clip.mp4']))
+        self.assertTrue(os.path.exists(J(self.pkg, 'clip.mp4')))
+
+    def test_a_script_past_the_end_that_does_not_repeat_at_the_videos_length_is_still_wrong(self):
+        for f in os.listdir(self.pkg):
+            os.remove(J(self.pkg, f))
+        self.loop_script('serina.funscript', 10.5, 300)
+        LENGTHS.clear()
+        LENGTHS.update({'serina.funscript': 300.0, 'other.mp4': 47.3})      # not a whole number of 10.5 s loops
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'other.mp4'))
+        r = self.settle(before)
+        self.assertEqual([n for n, _ in r['wrong']], ['other.mp4'])
+
     def test_a_video_whose_length_cannot_be_read_is_kept_and_reported(self):
         before = set(os.listdir(self.pkg))
         touch(J(self.pkg, 'x.mp4'))
@@ -282,7 +316,7 @@ class OneLinkAtATimeTests(unittest.TestCase):
             touch(J(tasks[0]['folder'], next(downloads)))
 
         ledger = bz.new_ledger()
-        with mock.patch.object(dc, 'find_and_download', side_effect=fake_download), \
+        with mock.patch.object(dc, 'find_and_download', side_effect=fake_download), mock.patch.object(dc, '_write_playlist'), \
                 mock.patch.object(dc, '_video_duration', side_effect=fake_seconds), \
                 mock.patch.object(cf, '_funscript_duration', side_effect=fake_seconds):
             plug._fetch_one_link_at_a_time(self.base, self.lib, [{'folder': self.pkg, 'basename': 'serina',
@@ -294,7 +328,8 @@ class OneLinkAtATimeTests(unittest.TestCase):
 
     def test_a_failed_download_is_not_called_wrong(self):
         ledger = bz.new_ledger()
-        with mock.patch.object(dc, 'find_and_download'), mock.patch.object(cf, '_funscript_duration', side_effect=fake_seconds):
+        with mock.patch.object(dc, 'find_and_download'), mock.patch.object(dc, '_write_playlist'), \
+                mock.patch.object(cf, '_funscript_duration', side_effect=fake_seconds):
             plug._fetch_one_link_at_a_time(self.base, self.lib, [{'folder': self.pkg, 'basename': 'serina',
                                                                   'links': ['https://a/1']}], ledger, lambda: None, [])
         self.assertEqual(ledger['post_links'], {})

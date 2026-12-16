@@ -187,6 +187,7 @@ def _fetch_one_link_at_a_time(base_path, lib, tasks, ledger, save, report):
     import check_funscripts as cf
     import downloadContent as dc
     pending = [dict(t, links=list(t['links'])) for t in tasks]
+    kept = []
     while pending:
         batch = [t for t in pending if t['links']]
         if not batch:
@@ -210,6 +211,7 @@ def _fetch_one_link_at_a_time(base_path, lib, tasks, ledger, save, report):
                 report.append(f'REVIEW post video {rel}/{name}: {why}')
             if res['wrong'] and not res['fitted']:
                 ledger.setdefault('post_links', {})[link] = 'wrong'
+            kept += [os.path.join(t['folder'], n) for n in [res['fitted']] + [u for u, _ in res['unsure']] if n]
             if res['fitted']:
                 ledger.setdefault('post_links', {})[link] = 'ok'
                 print(f'  "{rel}": got {res["fitted"]} (its length fits the scripts)')
@@ -221,6 +223,8 @@ def _fetch_one_link_at_a_time(base_path, lib, tasks, ledger, save, report):
                     report.append(f'POST VIDEO not found for {rel}: no link of its post gave a video the scripts fit')
                     print(f'  "{rel}": no link of its post gave a video the scripts fit.')
         save()
+    # The downloader wrote the playlists before the length check renamed / trashed anything: write them again.
+    dc._write_playlist(base_path, [p for p in kept if os.path.isfile(p)])
 
 
 def _tidy_layout(base_path, lib, root, ledger, interactive, report):
