@@ -338,6 +338,61 @@ def _layout_problem(base_path: str, lib: str) -> str:
     return ''
 
 
+def _ask_sources(st: dict, options: dict, interactive: bool) -> tuple[str, str, bool, bool]:
+    """(bot zip path or link, typed Mega link, look in Discord?, no videos this run?) from the options, or asked."""
+    src = options['zip'] if 'zip' in options else (
+        _ask('Funscript bot zip -- path, or the bot\'s download link (Enter = skip scripts)', st.get('zip', ''))
+        if interactive else '')
+    typed, discord, no_videos = options.get('mega_link', ''), False, False
+    if interactive:
+        saved = mld.canonical(st.get('mega_link', '')) or ''
+        ans = input(f'Mega folder link (Enter keeps {saved[:34] + "..." if saved else "none"}; paste a new one; '
+                    '"d" = look in the Discord channel; "-" = no videos): ').strip()
+        no_videos = ans == '-'
+        discord = ans.lower() == 'd'
+        typed = '' if (no_videos or discord) else ans
+    if src and not src.lower().startswith('http'):
+        st['zip'] = src
+    return src, typed, discord, no_videos
+
+
+def _mega_videos(base_path, lib, root, link, rows, ledger, save, creator_key, options, interactive, report):
+    """Fetch the Mega videos the library lacks (chosen interactively, or by the tier / size options) and report them."""
+    tiers = options.get('mega_tiers')
+    cap = options.get('mega_max_gb')
+
+    def select(pl):
+        if interactive:
+            return _choose_interactively(pl)
+        return mvs.choose(pl['candidates'], tiers, int(cap * 1e9) if cap else None)
+
+    r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows)
+    pl = r['plan']
+    print(f'\n  videos: {len(r["placed"])} placed, {len(r["locked"])} locked (no known password), '
+          f'{len(r["failed"])} failed.')
+    if r['stopped']:
+        print(f'  {r["stopped"]}')
+    report.append(f'VIDEOS from {link}: placed {len(r["placed"])}, locked {len(r["locked"])}, '
+                  f'failed {len(r["failed"])}, already in library {pl["present"]}, unreadable names '
+                  f'{pl["unreadable"]}')
+    report += [f'  placed: {p}' for p in r['placed']]
+    report += [f'  locked: {p}' for p in r['locked']]
+    report += [f'  failed: {p}' for p in r['failed']]
+    report += [f'  note: {n}' for n in r['notes']]
+    report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
+
+
+def _finish_undo(ledger_path: str, snapshot: str, had: bool) -> None:
+    """Close the run's undo journal; when the run changed anything, undo also rolls the ledger back to *snapshot*."""
+    if action_log.has_entries():
+        action_log.record('copy', dst=ledger_path)
+        if had:
+            action_log.prepend('soft_delete', orig_path=ledger_path, trash_path=snapshot)
+    elif had and os.path.isfile(snapshot):
+        os.remove(snapshot)
+    action_log.finish()
+
+
 def run(base_path: str, options: dict | None = None) -> None:
     root = folder_log.ensure_library(base_path)
     interactive = options is None
@@ -366,26 +421,12 @@ def run(base_path: str, options: dict | None = None) -> None:
     if had:
         shutil.copy2(ledger_path, snapshot)
 
-    src = options['zip'] if 'zip' in options else (
-        _ask('Funscript bot zip -- path, or the bot\'s download link (Enter = skip scripts)', st.get('zip', ''))
-        if interactive else '')
-    typed, discord = options.get('mega_link', ''), False
-    if interactive:
-        saved = mld.canonical(st.get('mega_link', '')) or ''
-        ans = input(f'Mega folder link (Enter keeps {saved[:34] + "..." if saved else "none"}; paste a new one; '
-                    '"d" = look in the Discord channel; "-" = no videos): ').strip()
-        no_videos = ans == '-'
-        discord = ans.lower() == 'd'
-        typed = '' if (no_videos or discord) else ans
-    else:
-        no_videos = False
-    if src and not src.lower().startswith('http'):
-        st['zip'] = src
+    src, typed, discord, no_videos = _ask_sources(st, options, interactive)
 
     report: list[str] = []
     action_log.start(SCRIPT_ID, base_path, journal=SCRIPT_ID)
     try:
-        rows, link, why = None, '', ''
+        rows, link = None, ''
         if options.get('mega', True) and not no_videos:
             print('\n== Mega folder ==')
             found = _resolve_link(root, lib, creator_key, ledger, save, options, interactive, typed, discord)
@@ -395,37 +436,15 @@ def run(base_path: str, options: dict | None = None) -> None:
             else:
                 print(f'  no videos this run: {why}')
                 report.append(f'VIDEOS skipped: {why}')
-        do_mega = bool(link)
-        if do_mega:
+        if link:
             rows = mvs.refresh_listing(root, lib, link, ledger, save, rows=rows)
             print(f'  listed {sum(1 for r in rows if r["is_file"])} file(s) and matched them against the library.')
         if src:
             print('\n== Scripts ==')
             _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report)
-        if do_mega:
+        if link:
             print('\n== Videos ==')
-            tiers = options.get('mega_tiers')
-            cap = options.get('mega_max_gb')
-
-            def select(pl):
-                if interactive:
-                    return _choose_interactively(pl)
-                return mvs.choose(pl['candidates'], tiers, int(cap * 1e9) if cap else None)
-
-            r = mvs.sync_videos(base_path, lib, root, link, ledger, save, creator_key, select, rows=rows)
-            pl = r['plan']
-            print(f'\n  videos: {len(r["placed"])} placed, {len(r["locked"])} locked (no known password), '
-                  f'{len(r["failed"])} failed.')
-            if r['stopped']:
-                print(f'  {r["stopped"]}')
-            report.append(f'VIDEOS from {link}: placed {len(r["placed"])}, locked {len(r["locked"])}, '
-                          f'failed {len(r["failed"])}, already in library {pl["present"]}, unreadable names '
-                          f'{pl["unreadable"]}')
-            report += [f'  placed: {p}' for p in r['placed']]
-            report += [f'  locked: {p}' for p in r['locked']]
-            report += [f'  failed: {p}' for p in r['failed']]
-            report += [f'  note: {n}' for n in r['notes']]
-            report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
+            _mega_videos(base_path, lib, root, link, rows, ledger, save, creator_key, options, interactive, report)
         print('\n== Scripts without a video ==')
         _reconcile_scripts(base_path, lib, ledger, save, report)
         if options.get('post_videos', True):
@@ -436,13 +455,7 @@ def run(base_path: str, options: dict | None = None) -> None:
             _tidy_layout(base_path, lib, root, ledger, interactive, report)
     finally:
         save()
-        if action_log.has_entries():
-            action_log.record('copy', dst=ledger_path)
-            if had:
-                action_log.prepend('soft_delete', orig_path=ledger_path, trash_path=snapshot)
-        elif had and os.path.isfile(snapshot):
-            os.remove(snapshot)
-        action_log.finish()
+        _finish_undo(ledger_path, snapshot, had)
         if 'discord_browser' in sys.modules:
             try:
                 sys.modules['discord_browser'].close()
