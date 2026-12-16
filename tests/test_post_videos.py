@@ -9,6 +9,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
 
+import action_log  # noqa: E402
+import check_funscripts as cf  # noqa: E402
 import downloadContent as dc  # noqa: E402
 from creator_scripts import pize_bot_mega_sync as plug  # noqa: E402
 from creator_scripts.pize import bot_zip_import as bz  # noqa: E402
@@ -113,6 +115,12 @@ class PlanTests(unittest.TestCase):
         r = self.plan(ledger)
         self.assertEqual(r['tasks'][0]['basename'], 'Title: with odd chars')
 
+    def test_a_link_that_gave_the_wrong_video_is_not_planned_again(self):
+        self.package('2026/12/serina')
+        self.post(1, 'serina', 'https://hanime1.me/watch?v=1', 'https://hanime1.me/watch?v=2')
+        ledger = {'scripts': {}, 'post_links': {'https://hanime1.me/watch?v=1': 'wrong'}}
+        self.assertEqual(self.plan(ledger)['tasks'][0]['links'], ['https://hanime1.me/watch?v=2'])
+
     def test_a_manual_package_is_never_touched(self):
         self.package('2026/12/serina')
         touch(J(self.lib, '2026/12/serina', '.manual'))
@@ -135,7 +143,7 @@ class PluginStepTests(unittest.TestCase):
         report = []
         with mock.patch.object(dc, 'extract_links_from_description', return_value=['https://rule34video.com/video/1/serina/']), \
                 mock.patch.object(dc, 'find_and_download') as fad, mock.patch('builtins.input', side_effect=AssertionError('asked')):
-            plug._post_videos(self.base, self.lib, bz.new_ledger(), {}, False, report)
+            plug._post_videos(self.base, self.lib, bz.new_ledger(), lambda: None, {}, False, report)
         tasks = fad.call_args.kwargs['tasks']
         self.assertEqual(tasks, [{'folder': J(self.lib, '2026/12/serina'), 'basename': 'serina',
                                   'links': ['https://rule34video.com/video/1/serina/']}])
@@ -148,13 +156,115 @@ class PluginStepTests(unittest.TestCase):
             if os.makedirs(J(self.base, '_patreon_data')) is None else None
         with mock.patch.object(dc, 'extract_links_from_description', return_value=['https://rule34video.com/video/1/serina/']), \
                 mock.patch.object(dc, 'find_and_download') as fad:
-            plug._post_videos(self.base, self.lib, bz.new_ledger(), {'patreon_data_folder': True}, False, [])
+            plug._post_videos(self.base, self.lib, bz.new_ledger(), lambda: None, {'patreon_data_folder': True}, False, [])
         self.assertEqual(len(fad.call_args.kwargs['tasks']), 1)
 
     def test_nothing_to_fetch_means_the_downloader_is_not_started(self):
         with mock.patch.object(dc, 'extract_links_from_description', return_value=[]), mock.patch.object(dc, 'find_and_download') as fad:
-            plug._post_videos(self.base, self.lib, bz.new_ledger(), {}, False, [])
+            plug._post_videos(self.base, self.lib, bz.new_ledger(), lambda: None, {}, False, [])
         fad.assert_not_called()
+
+
+
+LENGTHS = {}      # file name -> seconds, for the faked ffprobe / funscript reader
+
+
+def fake_seconds(path):
+    return LENGTHS.get(os.path.basename(path))
+
+
+class SettleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+        self.pkg = J(self.base, 'lib', '2026', '12', 'serina')
+        touch(J(self.pkg, 'serina.funscript'))
+        touch(J(self.pkg, 'serina (soft).funscript'))
+        LENGTHS.clear()
+        LENGTHS.update({'serina.funscript': 164.8, 'serina (soft).funscript': 160.0})
+        action_log.start('post-videos-test', self.base, journal='post-videos-test')
+
+    def tearDown(self):
+        action_log.finish()
+        self.tmp.cleanup()
+
+    def settle(self, before):
+        return pv.settle(self.base, self.pkg, 'serina', before, dc._is_video_filename, fake_seconds, fake_seconds)
+
+    def test_the_video_the_scripts_fit_gets_their_name(self):
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'serina-lolikaku_1080p.mp4'))
+        LENGTHS['serina-lolikaku_1080p.mp4'] = 164.7
+        r = self.settle(before)
+        self.assertEqual(r['fitted'], 'serina.mp4')
+        self.assertTrue(os.path.isfile(J(self.pkg, 'serina.mp4')))
+        self.assertIn('rename', {e['op'] for e in action_log._entries})
+
+    def test_a_video_the_scripts_do_not_fit_goes_to_the_trash(self):
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'b949e23af125055e.mp4'))
+        LENGTHS['b949e23af125055e.mp4'] = 42.1
+        r = self.settle(before)
+        self.assertEqual((r['fitted'], [n for n, _ in r['wrong']]), (None, ['b949e23af125055e.mp4']))
+        self.assertFalse(os.path.exists(J(self.pkg, 'b949e23af125055e.mp4')))
+        self.assertIn('soft_delete', {e['op'] for e in action_log._entries})
+
+    def test_a_video_whose_length_cannot_be_read_is_kept_and_reported(self):
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'x.mp4'))
+        r = self.settle(before)
+        self.assertEqual(([n for n, _ in r['unsure']], r['wrong']), (['x.mp4'], []))
+        self.assertTrue(os.path.exists(J(self.pkg, 'x.mp4')))
+
+    def test_the_vr_version_is_trashed_and_the_fitting_one_kept(self):
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'LO.mp4'))
+        touch(J(self.pkg, '[VR] LO.mp4'))
+        LENGTHS.update({'LO.mp4': 164.8, '[VR] LO.mp4': 289.5})
+        r = self.settle(before)
+        self.assertEqual((r['fitted'], [n for n, _ in r['wrong']]), ('serina.mp4', ['[VR] LO.mp4']))
+
+
+class OneLinkAtATimeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = self.tmp.name
+        self.lib = J(self.base, '_pixeldrain')
+        self.pkg = J(self.lib, '2026', '12', 'serina')
+        touch(J(self.pkg, 'serina.funscript'))
+        LENGTHS.clear()
+        LENGTHS.update({'serina.funscript': 164.8, 'other.mp4': 400.0, 'right.mp4': 164.7})
+        action_log.start('post-videos-test', self.base, journal='post-videos-test')
+
+    def tearDown(self):
+        action_log.finish()
+        self.tmp.cleanup()
+
+    def test_a_wrong_first_link_is_remembered_and_the_next_one_tried(self):
+        downloads = iter(['other.mp4', 'right.mp4'])
+        calls = []
+
+        def fake_download(base, tasks, **kw):
+            calls.append([t['links'] for t in tasks])
+            touch(J(tasks[0]['folder'], next(downloads)))
+
+        ledger = bz.new_ledger()
+        with mock.patch.object(dc, 'find_and_download', side_effect=fake_download), \
+                mock.patch.object(dc, '_video_duration', side_effect=fake_seconds), \
+                mock.patch.object(cf, '_funscript_duration', side_effect=fake_seconds):
+            plug._fetch_one_link_at_a_time(self.base, self.lib, [{'folder': self.pkg, 'basename': 'serina',
+                                                                  'links': ['https://a/1', 'https://a/2']}], ledger,
+                                           lambda: None, [])
+        self.assertEqual(calls, [[['https://a/1']], [['https://a/2']]])          # one link per call
+        self.assertEqual(sorted(f for f in os.listdir(self.pkg) if f.endswith('.mp4')), ['serina.mp4'])
+        self.assertEqual(ledger['post_links'], {'https://a/1': 'wrong', 'https://a/2': 'ok'})
+
+    def test_a_failed_download_is_not_called_wrong(self):
+        ledger = bz.new_ledger()
+        with mock.patch.object(dc, 'find_and_download'), mock.patch.object(cf, '_funscript_duration', side_effect=fake_seconds):
+            plug._fetch_one_link_at_a_time(self.base, self.lib, [{'folder': self.pkg, 'basename': 'serina',
+                                                                  'links': ['https://a/1']}], ledger, lambda: None, [])
+        self.assertEqual(ledger['post_links'], {})
 
 
 if __name__ == '__main__':

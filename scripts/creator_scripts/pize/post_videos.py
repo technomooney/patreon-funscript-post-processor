@@ -13,6 +13,13 @@ A package and a post are paired only when it is certain, never by fuzzy similari
 Zero or several posts: nothing is fetched and the package is listed (no post / review). Links to Patreon itself, the
 eroscripts thread, Pize's own pixeldrain/mega links (old, dead routes -- the Mega folder is the source of those) are never
 tried; only links of a site the downloader supports are.
+
+A post often links more than one video (a VR version, an older video by the same artist), and its first link is not always
+the one the scripts were made for (seen live: the 春原シュン_春原ココナ post's first iwara link was another character's
+video; the rule34.us link of 'annie and zoey' was a 42 s clip of a 300 s video). So the plugin hands the downloader ONE link
+per package at a time and settle() judges each download by length (script_reconcile.confirm, the same 1 s rule): the video
+that fits gets the scripts' name; one that does not goes to .trash and its link is remembered in the ledger
+('post_links', link -> 'wrong'), so it is never fetched again and the post's next link is tried instead.
 """
 import os
 import re
@@ -42,10 +49,11 @@ def posts(posts_root: str) -> list[dict]:
     return out
 
 
-def video_links(links: list[str], supported) -> list[str]:
-    """The links worth trying, in the post's order, without repeats: a supported site, and not one of SKIP_DOMAINS.
-    *supported*(link) -> bool tells whether the downloader has a handler for it."""
-    out, seen = [], set()
+def video_links(links: list[str], supported, wrong=()) -> list[str]:
+    """The links worth trying, in the post's order, without repeats: a supported site, not one of SKIP_DOMAINS, and not a
+    link that already gave a video the scripts do not fit (*wrong*). *supported*(link) -> bool tells whether the downloader
+    has a handler for it."""
+    out, seen = [], set(wrong)
     for link in links:
         host = urlparse(link).netloc.lower()
         if link in seen or any(host == d or host.endswith('.' + d) for d in SKIP_DOMAINS):
@@ -77,6 +85,45 @@ def match(stem: str, candidates: list[dict], links_of) -> list[dict]:
     return by_id
 
 
+def wrong_links(ledger: dict | None) -> set[str]:
+    """Links that gave a video the scripts do not fit (settle), never to be fetched again."""
+    return {k for k, v in (ledger or {}).get('post_links', {}).items() if v == 'wrong'}
+
+
+def settle(base_path: str, folder: str, stem: str, before: set, is_video, video_seconds, script_seconds) -> dict:
+    """After one download into package *folder* (*before* = its file names beforehand): keep the video the scripts fit, named
+    after them (*stem* + its extension); move the ones they clearly do not fit to .trash. A video whose length (or the
+    scripts') cannot be read is left where it is and reported. Journaled, so undo puts everything back.
+    Returns {'fitted': file name or None, 'wrong': [(name, why)], 'unsure': [(name, why)]}."""
+    import action_log
+    names = os.listdir(folder)
+    lengths = [d for d in (script_seconds(os.path.join(folder, f)) for f in names if f.lower().endswith('.funscript')) if d]
+    res = {'fitted': None, 'wrong': [], 'unsure': []}
+    fits = []
+    for f in sorted(n for n in names if n not in before and is_video(n)):
+        seconds = video_seconds(os.path.join(folder, f))
+        if not seconds or not lengths:
+            res['unsure'].append((f, "the video's length could not be read" if not seconds else 'the scripts have no length'))
+            continue
+        ok, why = rc.confirm(lengths, seconds)
+        if ok:
+            fits.append(f)
+        else:
+            res['wrong'].append((f, why))
+            bz._trash(base_path, os.path.join(folder, f))
+    if len(fits) > 1:
+        res['unsure'] += [(f, 'several downloads fit the scripts -- left as they are') for f in fits]
+    elif fits:
+        f = fits[0]
+        target = stem + os.path.splitext(f)[1]
+        if f != target and not os.path.exists(os.path.join(folder, target)):
+            os.rename(os.path.join(folder, f), os.path.join(folder, target))
+            action_log.record('rename', old_path=os.path.join(folder, f), new_path=os.path.join(folder, target))
+            f = target
+        res['fitted'] = f
+    return res
+
+
 def plan(lib: str, posts_root: str, is_video, links_of, supported, ledger: dict | None = None) -> dict:
     """{'tasks': [{'folder', 'basename', 'links', 'post'}], 'no_post': [folder], 'no_link': [(folder, post title)],
     'review': [(folder, why)]} for every script-only package under *lib*."""
@@ -94,7 +141,7 @@ def plan(lib: str, posts_root: str, is_video, links_of, supported, ledger: dict 
         if len(hits) > 1:
             res['review'].append((pkg['folder'], 'several posts could be this video: ' + '; '.join(h['title'][:50] for h in hits)))
             continue
-        links = video_links(links_of(hits[0]), supported)
+        links = video_links(links_of(hits[0]), supported, wrong_links(ledger))
         if not links:
             res['no_link'].append((pkg['folder'], hits[0]['title']))
             continue

@@ -144,7 +144,7 @@ def _reconcile_scripts(base_path, lib, ledger, save, report):
         print('  every script folder has its video.')
 
 
-def _post_videos(base_path, lib, ledger, options, interactive, report):
+def _post_videos(base_path, lib, ledger, save, options, interactive, report):
     """Videos for script-only packages, fetched from the Patreon post that announced them (see post_videos): the downloader
     picks the best version up to MAX_RESOLUTION, as it does for every creator."""
     import downloadContent as dc
@@ -177,11 +177,50 @@ def _post_videos(base_path, lib, ledger, options, interactive, report):
           '(MAX_RESOLUTION).')
     if interactive and input('  Fetch them now? (y/n, default y): ').strip().lower() == 'n':
         return
-    failures = []
-    tasks = [{k: v for k, v in t.items() if k != 'post'} for t in pl['tasks']]
-    dc.find_and_download(base_path, tasks=tasks, failures=failures, script_name=POST_VIDEOS_RUN,
-                         report_suffix=f'_{POST_VIDEOS_RUN}', resume=True, auto_confirm=True)
-    report += [f'POST VIDEO requested: {os.path.relpath(t["folder"], lib)} <- {t["links"][0]}' for t in pl['tasks']]
+    _fetch_one_link_at_a_time(base_path, lib, pl['tasks'], ledger, save, report)
+
+
+def _fetch_one_link_at_a_time(base_path, lib, tasks, ledger, save, report):
+    """Each package gets its post's links one at a time (a post may link several videos, and the first is not always the
+    scripts' one); after every download post_videos.settle keeps the video the scripts fit, named after them, and trashes
+    the rest. A wrong link is remembered and the next one is tried, until one fits or the links run out."""
+    import check_funscripts as cf
+    import downloadContent as dc
+    pending = [dict(t, links=list(t['links'])) for t in tasks]
+    while pending:
+        batch = [t for t in pending if t['links']]
+        if not batch:
+            break
+        before = {t['folder']: set(os.listdir(t['folder'])) for t in batch}
+        tried = {t['folder']: t['links'].pop(0) for t in batch}
+        dc.find_and_download(base_path, tasks=[{'folder': t['folder'], 'basename': t['basename'], 'links': [tried[t['folder']]]}
+                                               for t in batch],
+                             failures=[], script_name=POST_VIDEOS_RUN, report_suffix=f'_{POST_VIDEOS_RUN}',
+                             resume=True, auto_confirm=True)
+        pending = []
+        for t in batch:
+            rel, link = os.path.relpath(t['folder'], lib), tried[t['folder']]
+            res = post_videos.settle(base_path, t['folder'], t['basename'], before[t['folder']], dc._is_video_filename,
+                                     dc._video_duration, cf._funscript_duration)
+            for name, why in res['wrong']:
+                print(f'  "{rel}": {name} is not the scripts\' video ({why}) -- moved to .trash, this link is not used again')
+                report.append(f'WRONG VIDEO from {link} for {rel}: {name} ({why}), trashed')
+            for name, why in res['unsure']:
+                print(f'  REVIEW "{rel}": {name}: {why}')
+                report.append(f'REVIEW post video {rel}/{name}: {why}')
+            if res['wrong'] and not res['fitted']:
+                ledger.setdefault('post_links', {})[link] = 'wrong'
+            if res['fitted']:
+                ledger.setdefault('post_links', {})[link] = 'ok'
+                print(f'  "{rel}": got {res["fitted"]} (its length fits the scripts)')
+                report.append(f'POST VIDEO placed: {rel}/{res["fitted"]} <- {link}')
+            elif not res['unsure']:
+                if t['links']:
+                    pending.append(t)
+                else:
+                    report.append(f'POST VIDEO not found for {rel}: no link of its post gave a video the scripts fit')
+                    print(f'  "{rel}": no link of its post gave a video the scripts fit.')
+        save()
 
 
 def _tidy_layout(base_path, lib, root, ledger, interactive, report):
@@ -449,7 +488,7 @@ def run(base_path: str, options: dict | None = None) -> None:
         _reconcile_scripts(base_path, lib, ledger, save, report)
         if options.get('post_videos', True):
             print('\n== Videos from the Patreon posts ==')
-            _post_videos(base_path, lib, ledger, options, interactive, report)
+            _post_videos(base_path, lib, ledger, save, options, interactive, report)
         if options.get('organize', True):
             print('\n== Library layout ==')
             _tidy_layout(base_path, lib, root, ledger, interactive, report)

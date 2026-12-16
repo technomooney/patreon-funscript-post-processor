@@ -269,8 +269,10 @@ def new_ledger() -> dict:
     mega_months: the same from the Mega folder's paths (mega_match), which wins because the videos come from there;
     links: Mega folder link -> 'ok' / 'dead' / 'foreign' (mega_link_discovery), so a dead one is asked about once;
     aliases: zip stem -> {'folder', 'stem'} of the video folder its scripts were confirmed to belong to although the names differ
-    (script_reconcile), so a later re-import of that stem goes there instead of making the script-only folder again."""
-    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}, 'links': {}, 'aliases': {}}
+    (script_reconcile), so a later re-import of that stem goes there instead of making the script-only folder again;
+    post_links: Patreon post link -> 'ok' / 'wrong' (post_videos.settle: whether its video fitted the scripts)."""
+    return {'scripts': {}, 'mega': {}, 'settings': {}, 'months': {}, 'mega_months': {}, 'links': {}, 'aliases': {},
+            'post_links': {}}
 
 
 def load_ledger(path: str) -> dict:
