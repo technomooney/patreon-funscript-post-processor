@@ -22,8 +22,9 @@ from pathlib import Path
 
 from creator_scripts.pize import bot_zip_import as bz
 from creator_scripts.pize import mega_match as mm
+from creator_scripts.pize import mega_video_sync as mvs
 
-SCRIPT_ID = 'pize_bot_mega_sync'
+SCRIPT_ID = mvs.SCRIPT_ID
 CURRENT, UNDATED = bz.CURRENT, bz.UNDATED
 
 # Tables other tools key by a path under the library root, and the column holding it. A table that does not exist

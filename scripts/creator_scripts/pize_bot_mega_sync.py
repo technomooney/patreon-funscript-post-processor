@@ -59,6 +59,7 @@ MENU_DESCRIPTION = (
     'variants merge into the first; videos you already have (compressed or not) are never fetched again.'
 )
 
+POST_VIDEOS_RUN = 'pize_post_videos'   # the downloader's run name for the post-videos step (resume state, report name)
 LIB_DIRNAME = '_pixeldrain'      # the library's folder while patreon_data_folder is off (creator_config.library_dir)
 LEDGER = '.bot_mega_ledger.json'
 
@@ -75,7 +76,7 @@ def _ask(prompt: str, default: str = '') -> str:
 def _fetch_zip(src: str, lib: str) -> tuple[str, bool]:
     """(path of the zip, whether it is a temp copy to delete). *src* is a path or the bot's https download link."""
     if src.lower().startswith(('http://', 'https://')):
-        dest_dir = os.path.join(lib, '.scratch-botzip-dl')
+        dest_dir = os.path.join(lib, bz.SCRATCH + '-dl')
         os.makedirs(dest_dir, exist_ok=True)
         print('  downloading the bot\'s zip ...')
         return bz.download_zip(src, os.path.join(dest_dir, 'funscripts.zip')), True
@@ -178,8 +179,8 @@ def _post_videos(base_path, lib, ledger, options, interactive, report):
         return
     failures = []
     tasks = [{k: v for k, v in t.items() if k != 'post'} for t in pl['tasks']]
-    dc.find_and_download(base_path, tasks=tasks, failures=failures, script_name='pize_post_videos',
-                         report_suffix='_pize_post_videos', resume=True, auto_confirm=True)
+    dc.find_and_download(base_path, tasks=tasks, failures=failures, script_name=POST_VIDEOS_RUN,
+                         report_suffix=f'_{POST_VIDEOS_RUN}', resume=True, auto_confirm=True)
     report += [f'POST VIDEO requested: {os.path.relpath(t["folder"], lib)} <- {t["links"][0]}' for t in pl['tasks']]
 
 
@@ -466,8 +467,7 @@ def setup_unattended(current: dict) -> dict:
     if out['mega_link'] or out['discord_links']:
         cap = input(f'  Max GB of videos per run (Enter keeps "{current.get("mega_max_gb") or "no limit"}", 0 = no limit): ').strip()
         out['mega_max_gb'] = (float(cap) or None) if cap else current.get('mega_max_gb')
-    cur = current.get('patreon_data_folder')
-    lay = input('  Files in the creator folder\'s root, Patreon post details in _patreon_data? '
-                f'(y / n / Enter = what creator_config.json says; now: {"yes" if cur else "no" if cur is False else "config"}): ').strip().lower()
-    out['patreon_data_folder'] = True if lay == 'y' else False if lay == 'n' else (cur if not lay else None)
+    out['patreon_data_folder'] = creator_config.ask_run_override(
+        f"  Files in the creator folder's root, Patreon post details in {creator_config.PATREON_DATA_DIRNAME}/?",
+        current.get('patreon_data_folder'))
     return out

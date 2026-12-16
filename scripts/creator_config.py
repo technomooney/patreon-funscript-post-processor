@@ -213,6 +213,14 @@ def set_run_override(value) -> None:
     _run_override = value
 
 
+def ask_run_override(question: str, previous=None):
+    """Ask whether patreon_data_folder is on for a profile's / plugin's runs: True ('y'), False ('n'), *previous* (Enter), or
+    None (anything else = no override: creator_config.json decides)."""
+    shown = 'yes' if previous else 'no' if previous is False else 'whatever creator_config.json says'
+    ans = input(f'{question} (y / n / Enter = {shown}): ').strip().lower()
+    return True if ans == 'y' else False if ans == 'n' else (previous if not ans else None)
+
+
 def _setting(root: str | None, override=None):
     if override is not None:
         return override

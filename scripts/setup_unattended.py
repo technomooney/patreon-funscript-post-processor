@@ -265,10 +265,8 @@ def main() -> None:
     config = {'source': source, 'destination': destination, 'steps': steps}
     import creator_config
     previous = (creator_profiles.get_unattended_config(creator_key) or {}).get('patreon_data_folder')
-    shown = 'yes' if previous else 'no' if previous is False else 'whatever creator_config.json says'
-    lay = input(f'\nKeep the Patreon post details in {creator_config.PATREON_DATA_DIRNAME}/ and leave the root to the '
-                f"creator's own files, for these runs? (y / n / Enter = {shown}): ").strip().lower()
-    chosen = True if lay == 'y' else False if lay == 'n' else (previous if not lay else None)
+    chosen = creator_config.ask_run_override(f'\nKeep the Patreon post details in {creator_config.PATREON_DATA_DIRNAME}/ and '
+                                             "leave the root to the creator's own files, for these runs?", previous)
     if chosen is not None:
         config['patreon_data_folder'] = chosen
     creator_profiles.set_unattended_config(creator_key, config)
