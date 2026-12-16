@@ -3794,7 +3794,7 @@ def _iwara_browser_login(driver, site: str = 'www.iwara.tv') -> bool:
     email    = _get_secret('IWARA_EMAIL').strip()
     password = _get_secret('IWARA_PASSWORD').strip()
     if not email or not password:
-        print('  [iwara] no credentials — set IWARA_EMAIL and IWARA_PASSWORD via setup_credentials.py')
+        print('  [iwara] no credentials — set IWARA_EMAIL and IWARA_PASSWORD via `scripts/setup_config.py --credentials` (menu sc)')
         return False
 
     for attempt in range(3):
@@ -4052,10 +4052,10 @@ def _download_iwara_api(_driver, url: str, download_dir: str) -> bool:
             body = e.read().decode('utf-8', errors='replace')
             if e.code == 401:
                 print('  [iwara] 401 Unauthorized — credentials may be wrong.')
-                print('  Re-run setup_credentials.py to update them.')
+                print('  Re-run `scripts/setup_config.py --credentials` (menu sc) to update them.')
             elif e.code == 403:
                 print('  [iwara] 403 Forbidden — token rejected.')
-                print('  Re-run setup_credentials.py to update your credentials.')
+                print('  Re-run `scripts/setup_config.py --credentials` (menu sc) to update your credentials.')
             elif e.code == 404:
                 print('  [iwara] 404 — video not found or account lacks access.')
             else:
@@ -4367,7 +4367,7 @@ def _spankbang_login(driver) -> bool:
     username = _get_secret('SPANKBANG_USERNAME').strip()
     password = _get_secret('SPANKBANG_PASSWORD').strip()
     if not username or not password:
-        print('  [spankbang.com] no credentials — set SPANKBANG_USERNAME and SPANKBANG_PASSWORD via setup_credentials.py')
+        print('  [spankbang.com] no credentials — set SPANKBANG_USERNAME and SPANKBANG_PASSWORD via `scripts/setup_config.py --credentials` (menu sc)')
         return False
 
     driver.get('https://spankbang.com/')
