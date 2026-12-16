@@ -34,6 +34,13 @@ Keys:
                          the matching thread's video link is downloaded (needs the eroscripts login). true uses
                          a LETTERS-YEAR-NUMBER pattern; a regex string replaces it (group 1 is the text if it
                          has a group).
+  patreon_data_folder    false (default) = the creator folder's root holds the Patreon post folders, as always.
+                         true = the root belongs to the creator's own file structure (e.g. Pize's <year>/<month>/<video>
+                         packages, as on a cloud share) and the Patreon post details (description.json, images, ...) live
+                         in <root>/_patreon_data instead. A string names that folder yourself. Every core tool then works
+                         on that folder only and leaves the rest of the root alone (protected_paths), sync_new_folders puts
+                         new posts there, and a creator script asks library_dir() where its files go. A run can override
+                         the setting (set_run_override / the 'patreon_data_folder' option of a creator script).
   protected_dirs         subfolders (relative to the creator folder) every
                          core tree-walking script must skip entirely, e.g.
                          ["_pixeldrain"] -- owned by a creator script, never
@@ -44,11 +51,14 @@ import os
 
 FILENAME = 'creator_config.json'
 
+PATREON_DATA_DIRNAME = '_patreon_data'      # the one place the default name is written down
+
 DEFAULTS: dict = {
     'download_script': None,
     'force_normal_download': False,
     'sync_exclude': [],
     'protected_dirs': [],
+    'patreon_data_folder': False,
 }
 
 # Same set as downloadContent._VIDEO_EXTENSIONS (not imported: this module
@@ -133,12 +143,21 @@ def download_script(path: str) -> str | None:
 
 def protected_paths(path: str) -> set[str]:
     """Absolute, normalized paths of every protected_dirs entry that applies
-    to *path*."""
+    to *path* -- and, when patreon_data_folder is on, every top-level folder of the
+    creator folder except the Patreon data folder (the root is the creator's own then)."""
     root = find_root(path)
     if root is None:
         return set()
     dirs = _read(root).get('protected_dirs') or []
-    return {os.path.normpath(os.path.join(root, d)) for d in dirs if isinstance(d, str) and d.strip()}
+    out = {os.path.normpath(os.path.join(root, d)) for d in dirs if isinstance(d, str) and d.strip()}
+    data_dir = patreon_data_dirname(root)
+    if data_dir:
+        try:
+            out |= {os.path.normpath(os.path.join(root, n)) for n in os.listdir(root)
+                    if n != data_dir and os.path.isdir(os.path.join(root, n))}
+        except OSError:
+            pass
+    return out
 
 
 def prune(protected: set[str], root: str, dirs: list[str]) -> None:
@@ -176,3 +195,57 @@ def sync_excluded_exts(path: str) -> tuple[str, ...]:
 
 def is_sync_excluded(filename: str, excluded_exts: tuple[str, ...]) -> bool:
     return bool(excluded_exts) and filename.lower().endswith(excluded_exts)
+
+
+# ---------------------------------------------------------------------------
+# patreon_data_folder -- where the Patreon post details live, and so where everything else goes
+# ---------------------------------------------------------------------------
+#
+# Resolution order, the same for every caller: an explicit *override* argument, then the run-wide override (set_run_override,
+# for one run of a menu entry / automation), then the creator's creator_config.json, then off.
+
+_run_override = None            # None = no override; True/False/'name' = for this process
+
+
+def set_run_override(value) -> None:
+    """Override patreon_data_folder for every lookup in this process (None clears it): "just this run"."""
+    global _run_override
+    _run_override = value
+
+
+def _setting(root: str | None, override=None):
+    if override is not None:
+        return override
+    if _run_override is not None:
+        return _run_override
+    return _read(root).get('patreon_data_folder') if root else None
+
+
+def patreon_data_dirname(path: str, override=None) -> str | None:
+    """The Patreon data folder's NAME for the creator folder that applies to *path*, or None when the setting is off."""
+    root = find_root(path)
+    value = _setting(root, override)
+    if isinstance(value, str) and value.strip():
+        return value.strip().strip('/\\')
+    return PATREON_DATA_DIRNAME if value is True else None
+
+
+def patreon_data_enabled(path: str, override=None) -> bool:
+    return patreon_data_dirname(path, override) is not None
+
+
+def post_folder_root(path: str, override=None) -> str:
+    """Where the Patreon post folders of *path*'s creator are: <creator folder>/<data folder> when the setting is on, else the
+    creator folder itself. A path that already IS the data folder is returned as it is."""
+    root = find_root(path) or os.path.abspath(path)
+    name = patreon_data_dirname(path, override)
+    if name is None or os.path.basename(os.path.normpath(os.path.abspath(path))) == name:
+        return os.path.abspath(path)
+    return os.path.join(root, name)
+
+
+def library_dir(path: str, legacy_dirname: str, override=None) -> str:
+    """Where a creator script keeps the creator's own files: the creator folder itself when patreon_data_folder is on (the
+    root is theirs), else <creator folder>/<legacy_dirname> (the script's historic subfolder, e.g. '_pixeldrain')."""
+    root = find_root(path) or os.path.abspath(path)
+    return root if patreon_data_enabled(path, override) else os.path.join(root, legacy_dirname)

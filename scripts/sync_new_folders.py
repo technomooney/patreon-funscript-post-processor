@@ -427,8 +427,14 @@ def run(source, destination, *, auto_confirm=None, run_symmetry=None,
     the same prompts sync_existing_folders()/sync_new_folders() already
     document; each stays interactive when left None."""
     action_log.start('sync_new_folders', destination)
-    common_folders = sync_new_folders(source, destination, auto_confirm=auto_confirm)
-    sync_existing_folders(source, destination, common_folders, run_symmetry=run_symmetry,
+    # A creator whose root belongs to its own file structure keeps the Patreon posts in a subfolder (creator_config.py,
+    # patreon_data_folder): that folder is the destination, the journal stays with the creator folder.
+    posts = creator_config.post_folder_root(destination)
+    if posts != destination:
+        os.makedirs(posts, exist_ok=True)
+        print(f"  [creator_config] this creator keeps its Patreon posts in {os.path.relpath(posts, destination)}/")
+    common_folders = sync_new_folders(source, posts, auto_confirm=auto_confirm)
+    sync_existing_folders(source, posts, common_folders, run_symmetry=run_symmetry,
                            funscripts_only=funscripts_only, auto_confirm_copy=auto_confirm_copy)
     action_log.finish()
 

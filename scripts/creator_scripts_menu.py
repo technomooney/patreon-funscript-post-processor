@@ -277,6 +277,17 @@ def configure_flags(creator_folder: str) -> None:
         if ans in ('y', 'n'):
             cfg['force_normal_download'] = ans == 'y'
 
+    cur = cfg.get('patreon_data_folder')
+    shown = cur if isinstance(cur, str) else 'y' if cur else 'n'
+    ans = input(f'  patreon_data_folder — keep the Patreon post details in {creator_config.PATREON_DATA_DIRNAME}/ and leave the '
+                f"creator's root to its own file structure? (y/n, or a folder name) [{shown}]: ").strip()
+    if ans.lower() == 'y':
+        cfg['patreon_data_folder'] = True
+    elif ans.lower() == 'n':
+        cfg.pop('patreon_data_folder', None)
+    elif ans:
+        cfg['patreon_data_folder'] = ans
+
     for key in ('sync_exclude', 'protected_dirs'):
         if not cfg.get(key):
             cfg.pop(key, None)

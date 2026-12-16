@@ -55,18 +55,29 @@ def trimmed_equal(a: str, b: str) -> bool:
     return letters >= _MIN_LETTERS and cut <= _MAX_CUT * max(len(ka), len(kb))
 
 
+def under(lib_rel: str, folder: str) -> str | None:
+    """*folder* (a library-database path, relative to the creator folder) relative to the library dir *lib_rel*, or None when it
+    is not inside it. *lib_rel* is '' when the library IS the creator folder (patreon_data_folder on): then everything counts
+    except the creator folder's own bookkeeping -- top-level folders starting with '_' or '.' (_patreon_data, _reports, .trash)."""
+    if lib_rel:
+        return os.path.relpath(folder, lib_rel) if folder.startswith(lib_rel + os.sep) else None
+    if not folder or folder.split(os.sep)[0].startswith(('_', '.')):
+        return None
+    return folder
+
+
 def library_videos(root: str, lib: str, is_video) -> list[dict]:
     """Every video under *lib* with every name the library knows it by: {'folder' (relative to lib), 'file', 'names'}."""
     import library_db
     names_by_file: dict[tuple[str, str], set[str]] = {}
     lib_rel = library_db.rel_folder(root, lib)
     for row in library_db.find_files(root):
-        folder = row['folder']
-        if folder == lib_rel or not folder.startswith(lib_rel + os.sep):
+        inside = under(lib_rel, row['folder'])
+        if inside is None:
             continue
         for n in (row.get('orig_name'), row.get('cur_name')):
             if n:
-                names_by_file.setdefault((os.path.relpath(folder, lib_rel), row['cur_name']), set()).add(Path(n).stem)
+                names_by_file.setdefault((inside, row['cur_name']), set()).add(Path(n).stem)
     out = []
     for dp, dirs, files in os.walk(lib):
         dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))

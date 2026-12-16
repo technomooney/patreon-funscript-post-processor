@@ -38,6 +38,7 @@ import shutil
 import sys
 
 import action_log
+import creator_config
 from creator_scripts.pize import bot_zip_import as bz
 import folder_log
 from creator_scripts.pize import mega_link_discovery as mld
@@ -51,13 +52,13 @@ SCRIPT_ID = mvs.SCRIPT_ID
 LEGACY_IDS = ('pize_pixeldrain_archives', 'pixeldrain_archives')
 MENU_LABEL = 'Funscript bot zip + Mega videos -> library'
 MENU_DESCRIPTION = (
-    'Merges the bot\'s script zip and the new videos of the Mega folder into _pixeldrain/<year>/<month>/<video>/ (undated/\n'
+    'Merges the bot\'s script zip and the new videos of the Mega folder into <year>/<month>/<video>/ (undated/\n'
     'or current/ when no month is known), only what is new since last time, and files what has been dated since.\n'
     'Tags = the bot\'s folder names; bot scripts replace old copies (old ones to .trash); identical\n'
     'variants merge into the first; videos you already have (compressed or not) are never fetched again.'
 )
 
-LIB_DIRNAME = '_pixeldrain'
+LIB_DIRNAME = '_pixeldrain'      # the library's folder while patreon_data_folder is off (creator_config.library_dir)
 LEDGER = '.bot_mega_ledger.json'
 
 
@@ -279,13 +280,36 @@ def _choose_interactively(pl: dict) -> list[dict]:
     return picked
 
 
+def _layout_problem(base_path: str, lib: str) -> str:
+    """A reason not to run: the settings say the files are in the root, but they are still in the old subfolder (or the
+    other way round). Mixing the two would split the library, so say what to do instead of guessing."""
+    legacy = os.path.join(base_path, LIB_DIRNAME)
+    if lib == base_path and os.path.isdir(legacy) and any(not n.startswith('.') for n in os.listdir(legacy)):
+        return (f'The settings put this creator\'s files in the root, but {LIB_DIRNAME}/ still holds them. Convert the library '
+                'first (the one-off conversion script), or run with the Patreon-data layout switched off.')
+    if lib != base_path:
+        top = [n for n in os.listdir(base_path) if bz._YEAR.match(n) and os.path.isdir(os.path.join(base_path, n))] \
+            if os.path.isdir(base_path) else []
+        if top and not os.path.isdir(legacy):
+            return (f'Year folders ({", ".join(sorted(top)[:3])}...) are in the creator root but the settings keep the files in '
+                    f'{LIB_DIRNAME}/. Turn patreon_data_folder on for this creator (or for this run).')
+    return ''
+
+
 def run(base_path: str, options: dict | None = None) -> None:
     root = folder_log.ensure_library(base_path)
     interactive = options is None
     options = options or {}
     base_path = os.path.abspath(base_path)
     creator_key = os.path.basename(os.path.normpath(base_path)).strip().lower()
-    lib = os.path.join(base_path, LIB_DIRNAME)
+    lib = creator_config.library_dir(base_path, LIB_DIRNAME, options.get('patreon_data_folder'))
+    problem = _layout_problem(base_path, lib)
+    if problem:
+        print(f'  {problem}')
+        return
+    if lib == base_path:
+        print(f'  Layout: the creator\'s files are in the root; the Patreon post details are in '
+              f'{creator_config.patreon_data_dirname(base_path, options.get("patreon_data_folder"))}/.')
     os.makedirs(lib, exist_ok=True)
     ledger_path = os.path.join(lib, LEDGER)
     ledger = bz.load_ledger(ledger_path)
@@ -398,4 +422,8 @@ def setup_unattended(current: dict) -> dict:
     if out['mega_link'] or out['discord_links']:
         cap = input(f'  Max GB of videos per run (Enter keeps "{current.get("mega_max_gb") or "no limit"}", 0 = no limit): ').strip()
         out['mega_max_gb'] = (float(cap) or None) if cap else current.get('mega_max_gb')
+    cur = current.get('patreon_data_folder')
+    lay = input('  Files in the creator folder\'s root, Patreon post details in _patreon_data? '
+                f'(y / n / Enter = what creator_config.json says; now: {"yes" if cur else "no" if cur is False else "config"}): ').strip().lower()
+    out['patreon_data_folder'] = True if lay == 'y' else False if lay == 'n' else (cur if not lay else None)
     return out

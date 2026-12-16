@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 
 from creator_scripts.pize import bot_zip_import as bz
+from creator_scripts.pize import mega_match as mm
 
 SCRIPT_ID = 'pize_bot_mega_sync'
 CURRENT, UNDATED = bz.CURRENT, bz.UNDATED
@@ -177,8 +178,8 @@ def reconcile_db(root: str, lib: str, is_video) -> int:
     fixed = 0
     with library_db.db(root, write=True) as con:
         for row in con.execute('SELECT id, folder, cur_name FROM files WHERE folder LIKE ?',
-                               (lib_rel + os.sep + '%',)).fetchall():
-            if os.path.isfile(os.path.join(root, row['folder'], row['cur_name'])):
+                               ((lib_rel + os.sep if lib_rel else '') + '%',)).fetchall():
+            if mm.under(lib_rel, row['folder']) is None or os.path.isfile(os.path.join(root, row['folder'], row['cur_name'])):
                 continue
             homes = where.get(row['cur_name'], [])
             if len(homes) == 1:

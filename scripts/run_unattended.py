@@ -200,6 +200,12 @@ def run_unattended(creator_folder: str) -> None:
         print(f"Log file:    {log_path}")
         print()
 
+        # The profile can force the Patreon-data layout for this run (creator_config.py, patreon_data_folder); unset = the
+        # creator's own creator_config.json decides. Every step, creator scripts included, then sees the same answer.
+        if cfg.get('patreon_data_folder') is not None:
+            import creator_config
+            creator_config.set_run_override(cfg['patreon_data_folder'])
+            print(f"Layout:      Patreon data folder {'ON' if cfg['patreon_data_folder'] else 'OFF'} for this run")
         steps = cfg.get('steps', [])
         ok = 0
         failed: list[str] = []
@@ -232,6 +238,8 @@ def run_unattended(creator_folder: str) -> None:
         print(f"  Log: {log_path}")
         print("========================================")
     finally:
+        import creator_config
+        creator_config.set_run_override(None)
         sys.stdout = real_stdout
         log_file.close()
 
