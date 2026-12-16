@@ -140,7 +140,7 @@ All settings live in `.env` (created by setup). Key options:
 | hanime1.me | Via browser automation |
 | hanime.tv | Via browser automation; requires account credentials (the download links are only shown to signed-in users) |
 | gofile.io | Public files |
-| rule34.xxx / rule34video.com | |
+| rule34.xxx / rule34.us / rule34video.com | rule34.us embeds its mp4 directly in the post page |
 | e621.net | |
 | eporner.com | |
 | fap-nation.org | |

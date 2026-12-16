@@ -208,6 +208,7 @@ KNOWN_DOMAINS = [
     'pixeldrain.com',
     'rule34video.com',
     'rule34.xxx',
+    'rule34.us',
     'fap-nation.org',
     'eporner.com',
     'disk.yandex.com',
@@ -2642,6 +2643,33 @@ def download_rule34xxx(driver, url: str, download_dir: str) -> bool:
 
     except Exception as e:
         print(f'  [rule34.xxx] handler error: {e}')
+
+    return False
+
+
+def download_rule34us(driver, url: str, download_dir: str) -> bool:
+    """Navigate to a rule34.us post page and download its video: the page embeds the file directly as
+    <video><source src="…/<hash>.mp4"> (a .webm source beside it), so the mp4 is fetched as it is."""
+    driver.get(url)
+
+    try:
+        time.sleep(1)
+        sources = driver.find_elements(By.CSS_SELECTOR, 'video source')
+        urls = [(e.get_attribute('src') or '', (e.get_attribute('type') or '')) for e in sources]
+        urls = [(u, t) for u, t in urls if u]
+        if not urls:
+            video = driver.find_elements(By.CSS_SELECTOR, 'video[src]')
+            urls = [(v.get_attribute('src'), '') for v in video if v.get_attribute('src')]
+        if not urls:
+            print('  [rule34.us] no video element found -- the post may be an image')
+            return False
+        # The mp4 first; the webm is only a fallback when the page offers nothing else.
+        urls.sort(key=lambda ut: not (ut[1] == 'video/mp4' or ut[0].lower().split('?')[0].endswith('.mp4')))
+        print('  [rule34.us] fetching the embedded video...')
+        return _direct_fetch(urls[0][0], download_dir, '_r34us_temp', {'Referer': 'https://rule34.us/'})
+
+    except Exception as e:
+        print(f'  [rule34.us] handler error: {e}')
 
     return False
 
@@ -5970,6 +5998,7 @@ DOMAIN_HANDLERS = {
     'pixeldrain.com':  download_pixeldrain,
     'rule34video.com': download_rule34video,
     'rule34.xxx':      download_rule34xxx,
+    'rule34.us':       download_rule34us,
     'fap-nation.org':  download_fapnation,
     'eporner.com':     download_eporner,
     'disk.yandex.com':   download_yandex_disk,
