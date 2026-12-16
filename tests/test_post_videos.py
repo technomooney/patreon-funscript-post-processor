@@ -48,7 +48,7 @@ class PlanTests(unittest.TestCase):
         self.links[J(self.posts, folder, 'description.json')] = list(links)
 
     def plan(self, ledger=None):
-        return pv.plan(self.tmp.name, self.lib, self.posts, dc._is_video_filename,
+        return pv.plan(self.lib, self.posts, dc._is_video_filename,
                        lambda post: self.links.get(post['desc'], []), supported, ledger)
 
     def test_a_post_with_the_same_title_gives_a_task_into_the_package_folder(self):

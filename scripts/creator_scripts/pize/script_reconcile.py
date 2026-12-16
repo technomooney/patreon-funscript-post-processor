@@ -22,25 +22,15 @@ from pathlib import Path
 from creator_scripts.pize import bot_zip_import as bz
 from creator_scripts.pize import mega_match as mm
 from creator_scripts.pize import package_scripts as ps
+from creator_scripts.pize import pize_layout as layout
 
 CONFIRM_SECONDS = 1.0
 
 
 def _packages(lib: str, is_video) -> tuple[list[dict], list[dict]]:
-    """(script-only folders, video folders), relative to *lib*. Dot and underscore folders (.trash, scratch) are skipped."""
-    orphans, videos = [], []
-    for dp, dirs, files in os.walk(lib):
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))
-        if dp == lib:
-            continue
-        vids = sorted(f for f in files if is_video(f))
-        scripts = sorted(f for f in files if f.lower().endswith('.funscript'))
-        rel = os.path.relpath(dp, lib)
-        if vids:
-            videos.append({'folder': rel, 'videos': vids, 'manual': '.manual' in files})
-        elif scripts:
-            orphans.append({'folder': rel, 'scripts': scripts, 'manual': '.manual' in files})
-    return orphans, videos
+    """(script-only folders, video folders), relative to *lib* (pize_layout.scan, split by whether a video is there)."""
+    pkgs = [{'folder': rel, **info} for rel, info in layout.scan(lib, is_video).items()]
+    return [p for p in pkgs if not p['videos']], [p for p in pkgs if p['videos']]
 
 
 def script_only_folders(lib: str, is_video) -> list[dict]:
@@ -55,11 +45,10 @@ def _candidates(orphan_name: str, videos: list[dict]) -> list[tuple[dict, str]]:
         hit = None
         for f in v['videos']:
             stem = Path(f).stem
-            if mm.trimmed_equal(orphan_name, stem) or mm.trimmed_equal(stem, orphan_name):
+            if mm.near_name(orphan_name, stem):
                 hit = stem
                 break
-        if hit is None and (mm.trimmed_equal(orphan_name, os.path.basename(v['folder']))
-                            or mm.trimmed_equal(os.path.basename(v['folder']), orphan_name)):
+        if hit is None and mm.near_name(orphan_name, os.path.basename(v['folder'])):
             hit = Path(v['videos'][0]).stem
         if hit is not None:
             out.append((v, hit))
@@ -86,9 +75,7 @@ def reconcile(base_path: str, lib: str, is_video, video_seconds, script_seconds,
     lengths. Returns {'moved': [(from, to, files)], 'review': [(folder, why)], 'waiting': [folder], 'notes': [...]}."""
     orphans, videos = _packages(lib, is_video)
     res = {'moved': [], 'review': [], 'waiting': [], 'notes': []}
-    stems: dict = {}                                        # script folder -> the zip stem its scripts are named by
-    for rec in ledger.get('scripts', {}).values():
-        stems.setdefault(rec.get('folder'), rec.get('stem'))
+    stems = bz.stems_by_folder(ledger)
     for o in orphans:
         if o['manual']:
             continue

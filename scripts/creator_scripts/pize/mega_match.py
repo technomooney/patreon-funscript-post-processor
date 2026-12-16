@@ -12,7 +12,9 @@ Matched videos are never downloaded. An AV1-compressed library file stays the li
 confirmation.
 """
 import difflib
+import functools
 import os
+from collections import Counter
 from pathlib import Path
 
 from creator_scripts.pize import bot_zip_import as bz
@@ -37,10 +39,22 @@ def tier_of(path: str) -> str:
     return parts[1] if len(parts) > 2 else ''
 
 
+@functools.lru_cache(maxsize=8192)
+def _keyed(name: str) -> tuple[str, Counter]:
+    """skey(name) and its character counts, worked out once per name (the same names are compared hundreds of times)."""
+    k = bz.skey(name)
+    return k, Counter(k)
+
+
 def trimmed_equal(a: str, b: str) -> bool:
     """True when one name is the other with some words deleted (see the module docstring)."""
-    ka, kb = bz.skey(a), bz.skey(b)
+    (ka, ca), (kb, cb) = _keyed(a), _keyed(b)
     if ka == kb or min(len(ka), len(kb)) < _MIN_LEN:
+        return False
+    # Cheap rejection before difflib: every character one name has more of than the other must be part of the cut, so a
+    # character-count difference over the limit can never pass (most pairs of unrelated names stop here).
+    limit = _MAX_CUT * max(len(ka), len(kb))
+    if abs(len(ka) - len(kb)) > limit or (ca - cb).total() + (cb - ca).total() > limit:
         return False
     cut = 0
     letters = 0
@@ -55,13 +69,18 @@ def trimmed_equal(a: str, b: str) -> bool:
     return letters >= _MIN_LETTERS and cut <= _MAX_CUT * max(len(ka), len(kb))
 
 
+def near_name(a: str, b: str) -> bool:
+    """*a* and *b* differ by deleted words only, whichever of the two is the longer one."""
+    return trimmed_equal(a, b) or trimmed_equal(b, a)
+
+
 def under(lib_rel: str, folder: str) -> str | None:
     """*folder* (a library-database path, relative to the creator folder) relative to the library dir *lib_rel*, or None when it
     is not inside it. *lib_rel* is '' when the library IS the creator folder (patreon_data_folder on): then everything counts
     except the creator folder's own bookkeeping -- top-level folders starting with '_' or '.' (_patreon_data, _reports, .trash)."""
     if lib_rel:
         return os.path.relpath(folder, lib_rel) if folder.startswith(lib_rel + os.sep) else None
-    if not folder or folder.split(os.sep)[0].startswith(('_', '.')):
+    if not folder or not bz.package_dir(folder.split(os.sep)[0]):
         return None
     return folder
 
@@ -79,10 +98,7 @@ def library_videos(root: str, lib: str, is_video) -> list[dict]:
             if n:
                 names_by_file.setdefault((inside, row['cur_name']), set()).add(Path(n).stem)
     out = []
-    for dp, dirs, files in os.walk(lib):
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))
-        if dp == lib:
-            continue
+    for dp, files in bz.walk_packages(lib):
         rel = os.path.relpath(dp, lib)
         for f in sorted(files):
             if is_video(f):
@@ -138,8 +154,4 @@ def months_by_name(archives: list[dict], videos: list[dict], m: dict) -> dict[st
             found.setdefault(bz.norm(n), set()).add(info['month'] or bz.UNDATED)
     for r in archives:
         found.setdefault(bz.norm(Path(r['name']).stem), set()).add(path_month(r['path']) or bz.UNDATED)
-
-    def order(mo):
-        y, _, mon = mo.partition('/')
-        return int(y), int(mon) if mon.isdigit() else 99
-    return {k: sorted((x for x in v if x != bz.UNDATED), key=order) or [bz.UNDATED] for k, v in found.items()}
+    return {k: bz.sort_months(v) for k, v in found.items()}

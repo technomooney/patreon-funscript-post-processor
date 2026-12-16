@@ -78,10 +78,7 @@ def target_for(rel: str, key: str, name: str, months: dict, arrival_year: int, t
 def scan(lib: str, is_video) -> dict[str, dict]:
     """Every package folder (one that directly holds a video or a script) under *lib*, by path relative to it."""
     out = {}
-    for dp, dirs, files in os.walk(lib):
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))
-        if dp == lib:
-            continue
+    for dp, files in bz.walk_packages(lib):
         vids = sorted(f for f in files if is_video(f))
         scripts = sorted(f for f in files if f.lower().endswith('.funscript'))
         if vids or scripts:

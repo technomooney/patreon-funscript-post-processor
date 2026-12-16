@@ -57,7 +57,7 @@ def video_links(links: list[str], supported) -> list[str]:
 
 
 def _title_match(stem: str, title: str) -> bool:
-    return bz.skey(stem) == bz.skey(title) or mm.trimmed_equal(stem, title) or mm.trimmed_equal(title, stem)
+    return bz.skey(stem) == bz.skey(title) or mm.near_name(stem, title)
 
 
 def match(stem: str, candidates: list[dict], links_of) -> list[dict]:
@@ -77,14 +77,12 @@ def match(stem: str, candidates: list[dict], links_of) -> list[dict]:
     return by_id
 
 
-def plan(base_path: str, lib: str, posts_root: str, is_video, links_of, supported, ledger: dict | None = None) -> dict:
+def plan(lib: str, posts_root: str, is_video, links_of, supported, ledger: dict | None = None) -> dict:
     """{'tasks': [{'folder', 'basename', 'links', 'post'}], 'no_post': [folder], 'no_link': [(folder, post title)],
     'review': [(folder, why)]} for every script-only package under *lib*."""
     res = {'tasks': [], 'no_post': [], 'no_link': [], 'review': []}
     all_posts = posts(posts_root)
-    stems = {}
-    for rec in (ledger or {}).get('scripts', {}).values():
-        stems.setdefault(rec.get('folder'), rec.get('stem'))
+    stems = bz.stems_by_folder(ledger)
     for pkg in rc.script_only_folders(lib, is_video):
         if pkg['manual']:
             continue

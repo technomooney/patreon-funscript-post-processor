@@ -149,13 +149,6 @@ def _post_videos(base_path, lib, ledger, options, interactive, report):
     import downloadContent as dc
     posts_root = creator_config.post_folder_root(base_path, options.get('patreon_data_folder'))
 
-    def supported(link):
-        try:
-            dc.check_domain(link)
-            return True
-        except dc.UnknownDomainError:
-            return False
-
     cache = {}
 
     def links_of(post):
@@ -166,7 +159,7 @@ def _post_videos(base_path, lib, ledger, options, interactive, report):
                 cache[post['folder']] = []
         return cache[post['folder']]
 
-    pl = post_videos.plan(base_path, lib, posts_root, dc._is_video_filename, links_of, supported, ledger)
+    pl = post_videos.plan(lib, posts_root, dc._is_video_filename, links_of, dc._is_supported_domain, ledger)
     for folder, why in pl['review']:
         print(f'  REVIEW "{folder}": {why}')
         report.append(f'REVIEW post for {folder}: {why}')

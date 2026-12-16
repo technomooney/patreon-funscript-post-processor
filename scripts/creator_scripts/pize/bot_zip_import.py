@@ -67,6 +67,35 @@ def skey(name: str) -> str:
     return ' '.join(_strip_invisible(name).casefold().split())
 
 
+def package_dir(name: str) -> bool:
+    """Can a folder of this name hold packages? Not dot or underscore folders (.trash, scratch, _reports, _patreon_data)."""
+    return not name.startswith(('.', '_'))
+
+
+def walk_packages(lib: str):
+    """os.walk over *lib* below its top, sorted, into package-holding folders only (package_dir): (dirpath, files)."""
+    for dp, dirs, files in os.walk(lib):
+        dirs[:] = sorted(d for d in dirs if package_dir(d))
+        if dp != lib:
+            yield dp, files
+
+
+def sort_months(months) -> list[str]:
+    """Dated 'year/month' entries earliest first; ['undated'] when there are none but UNDATED itself."""
+    def order(m):
+        y, _, mo = m.partition('/')
+        return (int(y), int(mo) if mo.isdigit() else 99) if y.isdigit() else (0, 0)
+    return sorted((m for m in months if m != UNDATED), key=order) or [UNDATED]
+
+
+def stems_by_folder(ledger: dict | None) -> dict[str, str]:
+    """Package folder -> the zip stem its scripts are named by (the first one the ledger lists for that folder)."""
+    stems: dict[str, str] = {}
+    for rec in (ledger or {}).get('scripts', {}).values():
+        stems.setdefault(rec.get('folder'), rec.get('stem'))
+    return stems
+
+
 def norm(name: str) -> str:
     """Name for matching a video across spellings: full-width folded, invisible characters and punctuation dropped."""
     return re.sub(r'[\W_]+', '', _strip_invisible(name).casefold())
@@ -123,8 +152,6 @@ def month_folder(month: str | None, stem: str) -> str:
     name = clean_filename(stem)
     if not month:
         return os.path.join(CURRENT, name)
-    if month == UNDATED:
-        return os.path.join(UNDATED, name)
     return os.path.join(*[clean_filename(p) for p in month.split('/')], name)
 
 
@@ -143,10 +170,7 @@ class LibIndex:
         self.video_keys: set[str] = set()
         if not os.path.isdir(lib):
             return
-        for dp, dirs, files in os.walk(lib):
-            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not d.startswith('_'))
-            if dp == lib:
-                continue
+        for dp, files in walk_packages(lib):
             vids = sorted(f for f in files if self._is_video(f))
             if not vids and not any(f.lower().endswith('.funscript') for f in files):
                 continue
@@ -305,10 +329,7 @@ def record_months(zip_path: str, ledger: dict) -> int:
                 seen.setdefault(norm(parsed['stem']), set()).add(parsed['month'] or UNDATED)
     changed = 0
     for key, months in seen.items():
-        def order(m):
-            y, _, mo = m.partition('/')
-            return (int(y), int(mo) if mo.isdigit() else 99) if y.isdigit() else (0, 0)
-        new = sorted((m for m in months if m != UNDATED), key=order) or [UNDATED]
+        new = sort_months(months)
         if ledger['months'].get(key) != new:
             ledger['months'][key] = new
             changed += 1
