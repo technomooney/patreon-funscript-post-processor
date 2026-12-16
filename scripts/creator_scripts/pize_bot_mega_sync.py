@@ -44,6 +44,7 @@ import folder_log
 from creator_scripts.pize import mega_link_discovery as mld
 from creator_scripts.pize import mega_video_sync as mvs
 from creator_scripts.pize import pize_layout as layout
+from creator_scripts.pize import post_videos as post_videos
 from creator_scripts.pize import script_reconcile as reconcile
 
 SCRIPT_ID = mvs.SCRIPT_ID
@@ -140,6 +141,53 @@ def _reconcile_scripts(base_path, lib, ledger, save, report):
     report += [f'  note: {n}' for n in res['notes']]
     if not (res['moved'] or res['review'] or res['waiting']):
         print('  every script folder has its video.')
+
+
+def _post_videos(base_path, lib, ledger, options, interactive, report):
+    """Videos for script-only packages, fetched from the Patreon post that announced them (see post_videos): the downloader
+    picks the best version up to MAX_RESOLUTION, as it does for every creator."""
+    import downloadContent as dc
+    posts_root = creator_config.post_folder_root(base_path, options.get('patreon_data_folder'))
+
+    def supported(link):
+        try:
+            dc.check_domain(link)
+            return True
+        except dc.UnknownDomainError:
+            return False
+
+    cache = {}
+
+    def links_of(post):
+        if post['folder'] not in cache:
+            try:
+                cache[post['folder']] = dc.extract_links_from_description(post['desc'])
+            except (OSError, ValueError):
+                cache[post['folder']] = []
+        return cache[post['folder']]
+
+    pl = post_videos.plan(base_path, lib, posts_root, dc._is_video_filename, links_of, supported, ledger)
+    for folder, why in pl['review']:
+        print(f'  REVIEW "{folder}": {why}')
+        report.append(f'REVIEW post for {folder}: {why}')
+    for folder, title in pl['no_link']:
+        print(f'  "{folder}": its post ("{title[:50]}") has no link to a site the downloader supports.')
+        report.append(f'NO SUPPORTED LINK for {folder} (post: {title})')
+    report += [f'NO POST for script-only folder {f}' for f in pl['no_post']]
+    if pl['no_post']:
+        print(f'  {len(pl["no_post"])} script folder(s) have no matching Patreon post (yet).')
+    if not pl['tasks']:
+        print('  nothing to fetch from the posts.')
+        return
+    print(f'  {len(pl["tasks"])} video(s) to fetch from their Patreon posts, best version up to {dc._get_max_resolution()}p '
+          '(MAX_RESOLUTION).')
+    if interactive and input('  Fetch them now? (y/n, default y): ').strip().lower() == 'n':
+        return
+    failures = []
+    tasks = [{k: v for k, v in t.items() if k != 'post'} for t in pl['tasks']]
+    dc.find_and_download(base_path, tasks=tasks, failures=failures, script_name='pize_post_videos',
+                         report_suffix='_pize_post_videos', resume=True, auto_confirm=True)
+    report += [f'POST VIDEO requested: {os.path.relpath(t["folder"], lib)} <- {t["links"][0]}' for t in pl['tasks']]
 
 
 def _tidy_layout(base_path, lib, root, ledger, interactive, report):
@@ -386,6 +434,9 @@ def run(base_path: str, options: dict | None = None) -> None:
             report += [f'  same name, not fetched: {a}  (same as {b})' for a, b in pl['same_name']]
         print('\n== Scripts without a video ==')
         _reconcile_scripts(base_path, lib, ledger, save, report)
+        if options.get('post_videos', True):
+            print('\n== Videos from the Patreon posts ==')
+            _post_videos(base_path, lib, ledger, options, interactive, report)
         if options.get('organize', True):
             print('\n== Library layout ==')
             _tidy_layout(base_path, lib, root, ledger, interactive, report)

@@ -43,6 +43,11 @@ def _packages(lib: str, is_video) -> tuple[list[dict], list[dict]]:
     return orphans, videos
 
 
+def script_only_folders(lib: str, is_video) -> list[dict]:
+    """The script-only package folders under *lib* ({'folder', 'scripts', 'manual'}), dot and underscore folders skipped."""
+    return _packages(lib, is_video)[0]
+
+
 def _candidates(orphan_name: str, videos: list[dict]) -> list[tuple[dict, str]]:
     """(video folder, video stem) pairs whose video name differs from *orphan_name* by deleted words only."""
     out = []
