@@ -10,9 +10,10 @@ A package and a post are paired only when it is certain, never by fuzzy similari
   1. the package name carries a site video id ('[V48YD8xF7QSQ94]') that one of the post's links also carries; or
   2. the package name equals the post title (punctuation, case and invisible characters ignored); or
   3. they differ by deleted words only (mega_match.trimmed_equal -- the same rule as script_reconcile).
-Zero or several posts: nothing is fetched and the package is listed (no post / review). Links to Patreon itself, the
-eroscripts thread, Pize's own pixeldrain/mega links (old, dead routes -- the Mega folder is the source of those) are never
-tried; only links of a site the downloader supports are.
+Zero or several posts: nothing is fetched and the package is listed (no post / review). Links to Patreon itself and Pize's
+own pixeldrain/mega links (old, dead routes -- the Mega folder is the source of those) are never tried; only links of a site
+the downloader supports are. The eroscripts script thread is tried LAST (its handler fetches the one video the thread's
+first post links, never scripts): after the direct links, because it needs the forum login.
 
 A post often links more than one video (a VR version, an older video by the same artist), and its first link is not always
 the one the scripts were made for (seen live: the 春原シュン_春原ココナ post's first iwara link was another character's
@@ -30,7 +31,8 @@ from creator_scripts.pize import bot_zip_import as bz
 from creator_scripts.pize import mega_match as mm
 from creator_scripts.pize import script_reconcile as rc
 
-SKIP_DOMAINS = ('patreon.com', 'eroscripts.com', 'pixeldrain.com', 'mega.nz', 'mega.co.nz', 'discord.com', 'discord.gg')
+SKIP_DOMAINS = ('patreon.com', 'pixeldrain.com', 'mega.nz', 'mega.co.nz', 'discord.com', 'discord.gg')
+LAST_DOMAINS = ('eroscripts.com',)   # the script thread: links the right video too (live: annie and zoey), but via a login -- last
 _POST = re.compile(r'^\W*\[(\d+)\]\s+(\d{4}-\d{2}-\d{2})\s+(.*)$')
 _SITE_ID = re.compile(r'\[([A-Za-z0-9_-]{10,16})\]')
 _LINK_ID = re.compile(r'iwara\.(?:tv|ai)/video/([A-Za-z0-9]+)', re.I)
@@ -56,13 +58,17 @@ def video_links(links: list[str], supported, wrong=()) -> list[str]:
     has a handler for it."""
     out, seen = [], set(wrong)
     for link in links:
-        host = urlparse(link).netloc.lower()
-        if link in seen or any(host == d or host.endswith('.' + d) for d in SKIP_DOMAINS):
+        if link in seen or _host_in(link, SKIP_DOMAINS):
             continue
         if supported(link):
             seen.add(link)
             out.append(link)
-    return out
+    return sorted(out, key=lambda link: _host_in(link, LAST_DOMAINS))     # stable: the post's order otherwise
+
+
+def _host_in(link: str, domains) -> bool:
+    host = urlparse(link).netloc.lower()
+    return any(host == d or host.endswith('.' + d) for d in domains)
 
 
 def _title_match(stem: str, title: str) -> bool:

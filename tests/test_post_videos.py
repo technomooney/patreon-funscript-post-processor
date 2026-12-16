@@ -26,7 +26,7 @@ def touch(path, text='x'):
 
 
 def supported(link):
-    return any(h in link for h in ('iwara.tv', 'iwara.ai', 'hanime1.me', 'rule34video.com', 'pixeldrain.com', 'patreon.com'))
+    return any(h in link for h in ('eroscripts.com', 'iwara.tv', 'iwara.ai', 'hanime1.me', 'rule34video.com', 'pixeldrain.com', 'patreon.com'))
 
 
 class PlanTests(unittest.TestCase):
@@ -61,7 +61,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(r['tasks']), 1)
         t = r['tasks'][0]
         self.assertEqual((t['folder'], t['basename']), (J(self.lib, '2026/12/serina'), 'serina'))
-        self.assertEqual(t['links'], ['https://rule34video.com/video/1/serina/'])       # not patreon, not pixeldrain, not eroscripts
+        self.assertEqual(t['links'], ['https://rule34video.com/video/1/serina/',          # not patreon, not pixeldrain;
+                                      'https://discuss.eroscripts.com/t/x'])               # the script thread last
 
     def test_a_package_that_already_has_its_video_is_left_alone(self):
         self.package('2026/12/serina', with_video=True)
@@ -97,6 +98,13 @@ class PlanTests(unittest.TestCase):
         self.post(2, 'serina', 'https://hanime1.me/watch?v=2', date='2026-12-11')
         r = self.plan()
         self.assertEqual((r['tasks'], len(r['review'])), ([], 1))
+
+    def test_the_script_thread_comes_after_the_direct_links_whatever_the_post_order(self):
+        self.package('2026/12/annie and zoey')
+        self.post(7, 'annie and zoey', 'https://discuss.eroscripts.com/t/multi-axis-annie-and-zoey/356747',
+                  'https://hanime1.me/watch?v=5')
+        self.assertEqual(self.plan()['tasks'][0]['links'], ['https://hanime1.me/watch?v=5',
+                                                            'https://discuss.eroscripts.com/t/multi-axis-annie-and-zoey/356747'])
 
     def test_a_post_without_a_supported_link_is_listed(self):
         self.package('2026/12/annie and zoey')
