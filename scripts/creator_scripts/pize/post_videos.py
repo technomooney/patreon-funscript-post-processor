@@ -18,8 +18,9 @@ A post often links more than one video (a VR version, an older video by the same
 the one the scripts were made for (seen live: the 春原シュン_春原ココナ post's first iwara link was another character's
 video; the rule34.us link of 'annie and zoey' was a 42 s clip of a 300 s video). So the plugin hands the downloader ONE link
 per package at a time and settle() judges each download by length (script_reconcile.confirm, the same 1 s rule): the video
-that fits gets the scripts' name; one that does not goes to .trash and its link is remembered in the ledger
-('post_links', link -> 'wrong'), so it is never fetched again and the post's next link is tried instead.
+that fits gets the scripts' name; one a script runs PAST goes to .trash and its link is remembered in the ledger
+('post_links', link -> 'wrong'), so it is never fetched again and the post's next link is tried instead. A video LONGER than
+its scripts is kept for review, never trashed (user: a script may just have no point at the very end of the video).
 """
 import os
 import re
@@ -85,15 +86,36 @@ def match(stem: str, candidates: list[dict], links_of) -> list[dict]:
     return by_id
 
 
+def id_links(stem: str) -> list[str]:
+    """The video's own page when the scripts' name carries its Iwara id ('Iwara - <title> [l2optgvyRt2hxx] [Source]'): the bot
+    names scripts after the video they were made for, so this is tried before the post's links (seen live: a post linked
+    another character's video by mistake, while its scripts named the right id)."""
+    if 'iwara' not in stem.casefold():
+        return []
+    return [f'https://www.iwara.tv/video/{i}' for i in dict.fromkeys(_SITE_ID.findall(stem)) if not i.isdigit()]
+
+
 def wrong_links(ledger: dict | None) -> set[str]:
     """Links that gave a video the scripts do not fit (settle), never to be fetched again."""
     return {k for k, v in (ledger or {}).get('post_links', {}).items() if v == 'wrong'}
 
 
+def length_verdict(script_seconds: list[float], video_seconds: float) -> tuple[str, str]:
+    """'fits' (the longest script ends within script_reconcile.CONFIRM_SECONDS of the video's end), 'wrong' (a script runs
+    past the video's end: impossible for the scripts' own video) or 'longer' (the video goes on after the scripts end:
+    proves nothing -- a script may simply have no point at the very end, so it is never treated as the wrong video)."""
+    longest = max(script_seconds)
+    if longest > video_seconds + rc.CONFIRM_SECONDS:
+        return 'wrong', f'a script runs {longest - video_seconds:.1f} s past the video ({longest:.1f} s against {video_seconds:.1f} s)'
+    if video_seconds - longest > rc.CONFIRM_SECONDS:
+        return 'longer', f'the video runs {video_seconds - longest:.1f} s past the scripts ({video_seconds:.1f} s against {longest:.1f} s)'
+    return 'fits', ''
+
+
 def settle(base_path: str, folder: str, stem: str, before: set, is_video, video_seconds, script_seconds) -> dict:
     """After one download into package *folder* (*before* = its file names beforehand): keep the video the scripts fit, named
-    after them (*stem* + its extension); move the ones they clearly do not fit to .trash. A video whose length (or the
-    scripts') cannot be read is left where it is and reported. Journaled, so undo puts everything back.
+    after them (*stem* + its extension); move the ones a script runs past (length_verdict 'wrong') to .trash. A video that
+    is longer than the scripts, or whose length cannot be read, is left where it is and reported for review. Journaled, so undo puts everything back.
     Returns {'fitted': file name or None, 'wrong': [(name, why)], 'unsure': [(name, why)]}."""
     import action_log
     names = os.listdir(folder)
@@ -105,9 +127,11 @@ def settle(base_path: str, folder: str, stem: str, before: set, is_video, video_
         if not seconds or not lengths:
             res['unsure'].append((f, "the video's length could not be read" if not seconds else 'the scripts have no length'))
             continue
-        ok, why = rc.confirm(lengths, seconds)
-        if ok:
+        kind, why = length_verdict(lengths, seconds)
+        if kind == 'fits':
             fits.append(f)
+        elif kind == 'longer':
+            res['unsure'].append((f, why + ' -- kept: a script without a point at the very end looks like this too'))
         else:
             res['wrong'].append((f, why))
             bz._trash(base_path, os.path.join(folder, f))
@@ -135,15 +159,18 @@ def plan(lib: str, posts_root: str, is_video, links_of, supported, ledger: dict 
             continue
         stem = stems.get(pkg['folder']) or os.path.basename(pkg['folder'])
         hits = match(stem, all_posts, links_of)
-        if not hits:
-            res['no_post'].append(pkg['folder'])
-            continue
-        if len(hits) > 1:
+        own = id_links(stem)
+        if len(hits) > 1 and not own:
             res['review'].append((pkg['folder'], 'several posts could be this video: ' + '; '.join(h['title'][:50] for h in hits)))
             continue
-        links = video_links(links_of(hits[0]), supported, wrong_links(ledger))
-        if not links:
-            res['no_link'].append((pkg['folder'], hits[0]['title']))
+        if not hits and not own:
+            res['no_post'].append(pkg['folder'])
             continue
-        res['tasks'].append({'folder': os.path.join(lib, pkg['folder']), 'basename': stem, 'links': links, 'post': hits[0]['folder']})
+        post = hits[0] if len(hits) == 1 else None
+        links = video_links(own + (links_of(post) if post else []), supported, wrong_links(ledger))
+        if not links:
+            res['no_link'].append((pkg['folder'], post['title'] if post else stem))
+            continue
+        res['tasks'].append({'folder': os.path.join(lib, pkg['folder']), 'basename': stem, 'links': links,
+                             'post': post['folder'] if post else None})
     return res

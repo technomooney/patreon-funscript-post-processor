@@ -121,6 +121,22 @@ class PlanTests(unittest.TestCase):
         ledger = {'scripts': {}, 'post_links': {'https://hanime1.me/watch?v=1': 'wrong'}}
         self.assertEqual(self.plan(ledger)['tasks'][0]['links'], ['https://hanime1.me/watch?v=2'])
 
+    def test_the_iwara_id_in_the_scripts_name_is_tried_before_the_posts_links(self):
+        # live case: the post linked another character's video; the scripts named the right one
+        self.package('2026/12/(Mary Sue)Iwara - BlueArchive Kokona [l2optgvyRt2hxx] [Source]')
+        self.post(9, '(Mary Sue)Iwara - BlueArchive Kokona', 'https://www.iwara.tv/video/6B761z50b6tg2B/bluearchive-ajitani-hifumi')
+        self.assertEqual(self.plan()['tasks'][0]['links'], ['https://www.iwara.tv/video/l2optgvyRt2hxx',
+                                                            'https://www.iwara.tv/video/6B761z50b6tg2B/bluearchive-ajitani-hifumi'])
+
+    def test_an_iwara_id_is_enough_without_a_post(self):
+        self.package('2026/12/Iwara - Never posted [ZSclRT3dDxgqaJ] [Source]')
+        t = self.plan()['tasks']
+        self.assertEqual((t[0]['links'], t[0]['post']), (['https://www.iwara.tv/video/ZSclRT3dDxgqaJ'], None))
+
+    def test_a_name_without_iwara_gets_no_made_up_link(self):
+        self.package('2026/12/[Chr] Nahida [ABCDEFGHIJKL]')
+        self.assertEqual(self.plan()['no_post'], ['2026/12/[Chr] Nahida [ABCDEFGHIJKL]'])
+
     def test_a_manual_package_is_never_touched(self):
         self.package('2026/12/serina')
         touch(J(self.lib, '2026/12/serina', '.manual'))
@@ -216,13 +232,22 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(([n for n, _ in r['unsure']], r['wrong']), (['x.mp4'], []))
         self.assertTrue(os.path.exists(J(self.pkg, 'x.mp4')))
 
-    def test_the_vr_version_is_trashed_and_the_fitting_one_kept(self):
+    def test_a_video_longer_than_its_scripts_is_kept_for_review_never_trashed(self):
+        # a script may simply have no point at the very end of the video
         before = set(os.listdir(self.pkg))
         touch(J(self.pkg, 'LO.mp4'))
         touch(J(self.pkg, '[VR] LO.mp4'))
         LENGTHS.update({'LO.mp4': 164.8, '[VR] LO.mp4': 289.5})
         r = self.settle(before)
-        self.assertEqual((r['fitted'], [n for n, _ in r['wrong']]), ('serina.mp4', ['[VR] LO.mp4']))
+        self.assertEqual((r['fitted'], r['wrong'], [n for n, _ in r['unsure']]), ('serina.mp4', [], ['[VR] LO.mp4']))
+        self.assertTrue(os.path.exists(J(self.pkg, '[VR] LO.mp4')))
+
+    def test_only_a_longer_video_stops_trying_further_links_and_is_not_called_wrong(self):
+        before = set(os.listdir(self.pkg))
+        touch(J(self.pkg, 'long.mp4'))
+        LENGTHS['long.mp4'] = 200.0
+        r = self.settle(before)
+        self.assertEqual((r['fitted'], r['wrong'], [n for n, _ in r['unsure']]), (None, [], ['long.mp4']))
 
 
 class OneLinkAtATimeTests(unittest.TestCase):
@@ -233,7 +258,7 @@ class OneLinkAtATimeTests(unittest.TestCase):
         self.pkg = J(self.lib, '2026', '12', 'serina')
         touch(J(self.pkg, 'serina.funscript'))
         LENGTHS.clear()
-        LENGTHS.update({'serina.funscript': 164.8, 'other.mp4': 400.0, 'right.mp4': 164.7})
+        LENGTHS.update({'serina.funscript': 164.8, 'other.mp4': 100.0, 'right.mp4': 164.7})
         action_log.start('post-videos-test', self.base, journal='post-videos-test')
 
     def tearDown(self):
