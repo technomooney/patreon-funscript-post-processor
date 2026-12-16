@@ -63,6 +63,8 @@ MENU_DESCRIPTION = (
 POST_VIDEOS_RUN = 'pize_post_videos'   # the downloader's run name for the post-videos step (resume state, report name)
 LIB_DIRNAME = '_pixeldrain'      # the library's folder while patreon_data_folder is off (creator_config.library_dir)
 LEDGER = '.bot_mega_ledger.json'
+BOT_ZIP = 'discord'     # script source = press the bot's buttons in the Discord channel (the default)
+NO_ZIP = '-'            # no scripts this run
 
 
 def _gb(n: float) -> str:
@@ -74,8 +76,15 @@ def _ask(prompt: str, default: str = '') -> str:
     return raw or default
 
 
-def _fetch_zip(src: str, lib: str) -> tuple[str, bool]:
-    """(path of the zip, whether it is a temp copy to delete). *src* is a path or the bot's https download link."""
+def _fetch_zip(src: str, lib: str, creator_key: str = '', channel: str | None = None) -> tuple[str | None, bool]:
+    """(path of the zip, whether it is a temp copy to delete). *src* is a path, the bot's https download link, or BOT_ZIP:
+    press the bot's buttons in the Discord channel for the link (bot_zip_discord). (None, False) when the bot gave none."""
+    if src == BOT_ZIP:
+        from creator_scripts.pize import bot_zip_discord
+        print('  asking the Discord bot for the zip of all scripts ...')
+        src = bot_zip_discord.zip_link(creator_key, channel)
+        if not src:
+            return None, False
     if src.lower().startswith(('http://', 'https://')):
         dest_dir = os.path.join(lib, bz.SCRATCH + '-dl')
         os.makedirs(dest_dir, exist_ok=True)
@@ -93,8 +102,11 @@ def _report_path(base_path: str) -> str:
     return os.path.join(d, f'{SCRIPT_ID}_{datetime.datetime.now():%Y%m%d_%H%M%S}.log')
 
 
-def _import_scripts(base_path, lib, ledger, save, src, interactive, update_changed, report):
-    zip_path, temp = _fetch_zip(src, lib)
+def _import_scripts(base_path, lib, ledger, save, src, interactive, update_changed, report, creator_key='', channel=None):
+    zip_path, temp = _fetch_zip(src, lib, creator_key, channel)
+    if zip_path is None:
+        report.append('SCRIPTS skipped: the Discord bot gave no download link (see discord_debug for what the browser showed)')
+        return None
     try:
         pre = bz.import_zip(base_path, lib, zip_path, ledger, save, dry_run=True)
         print(f'  zip: {pre["videos"]} video(s) with new scripts ({pre["entries"]} files; '
@@ -386,9 +398,11 @@ def _layout_problem(base_path: str, lib: str) -> str:
 
 def _ask_sources(st: dict, options: dict, interactive: bool) -> tuple[str, str, bool, bool]:
     """(bot zip path or link, typed Mega link, look in Discord?, no videos this run?) from the options, or asked."""
-    src = options['zip'] if 'zip' in options else (
-        _ask('Funscript bot zip -- path, or the bot\'s download link (Enter = skip scripts)', st.get('zip', ''))
-        if interactive else '')
+    if interactive and 'zip' not in options:
+        src = _ask('Script zip -- Enter = get it from the Discord bot; or a path / the bot\'s link; "-" = no scripts', BOT_ZIP)
+    else:
+        src = options.get('zip') or BOT_ZIP           # unattended: the bot unless a zip is set ('' = not set)
+    src = '' if src == NO_ZIP else src
     typed, discord, no_videos = options.get('mega_link', ''), False, False
     if interactive:
         saved = mld.canonical(st.get('mega_link', '')) or ''
@@ -397,7 +411,7 @@ def _ask_sources(st: dict, options: dict, interactive: bool) -> tuple[str, str, 
         no_videos = ans == '-'
         discord = ans.lower() == 'd'
         typed = '' if (no_videos or discord) else ans
-    if src and not src.lower().startswith('http'):
+    if src and src != BOT_ZIP and not src.lower().startswith('http'):
         st['zip'] = src
     return src, typed, discord, no_videos
 
@@ -487,7 +501,8 @@ def run(base_path: str, options: dict | None = None) -> None:
             print(f'  listed {sum(1 for r in rows if r["is_file"])} file(s) and matched them against the library.')
         if src:
             print('\n== Scripts ==')
-            _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report)
+            _import_scripts(base_path, lib, ledger, save, src, interactive, options.get('update_changed'), report,
+                            creator_key, options.get('discord_channel') or None)
         if link:
             print('\n== Videos ==')
             _mega_videos(base_path, lib, root, link, rows, ledger, save, creator_key, options, interactive, report)
@@ -517,8 +532,9 @@ def run(base_path: str, options: dict | None = None) -> None:
 
 def setup_unattended(current: dict) -> dict:
     out = dict(current)
-    z = input(f'  Bot zip path (Enter keeps "{current.get("zip", "")}", "-" clears): ').strip()
-    out['zip'] = '' if z == '-' else (z or current.get('zip', ''))
+    shown = current.get('zip') or 'the Discord bot'
+    z = input(f'  Scripts from (Enter keeps "{shown}"; "bot" = the Discord bot each run; a zip path; "-" = no scripts): ').strip()
+    out['zip'] = BOT_ZIP if z.lower() == 'bot' else (z or current.get('zip', ''))
     m = input(f'  Mega folder link (Enter keeps "{(current.get("mega_link") or "none")[:40]}", "-" clears, "d" = look in the Discord '
               'channel when it stops working, or paste a new one): ').strip()
     out['discord_links'] = m.lower() == 'd' or (not m and bool(current.get('discord_links')))
