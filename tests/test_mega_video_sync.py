@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'scripts'))
@@ -73,6 +74,59 @@ class MegaVideoSyncTests(unittest.TestCase):
                                    extract=self.fake_extract(inner), dry_run=dry)
         finally:
             action_log.finish()
+
+    def unproven_clip(self):
+        # a 42 s loop clip kept for review beside its 300 s scripts
+        self.package('2026/12/annie', {'annie.mp4': b'CLIP', 'annie.funscript': b'{}'})
+        self.ledger['unproven'] = {os.path.join('2026', '12', 'annie'): 'annie.mp4'}
+        return [row('h1', 'R/T/2026/12/annie.7z')]
+
+    def lengths(self, video_seconds, same=False):
+        import check_funscripts as cf
+        import downloadContent as dc
+        sim = mock.patch.object(dc, '_videos_are_similar', return_value=same)
+        sim.start()
+        self.addCleanup(sim.stop)
+        return (mock.patch.object(cf, '_funscript_duration', return_value=300.0),
+                mock.patch.object(dc, '_video_duration', return_value=video_seconds))
+
+    def test_a_mega_copy_that_fits_the_scripts_replaces_the_video_kept_for_review(self):
+        rows = self.unproven_clip()
+        a, b = self.lengths(300.0)
+        with a, b:
+            r = self.sync(rows, inner='annie')
+        folder = os.path.join(self.lib, '2026', '12', 'annie')
+        with open(os.path.join(folder, 'annie.mp4'), 'rb') as fh:
+            self.assertEqual(fh.read(), b'VIDEO')                                    # the Mega copy
+        self.assertEqual(r['placed'], [os.path.join('2026', '12', 'annie', 'annie.mp4')])
+        self.assertEqual(self.ledger['unproven'], {})
+        self.assertEqual(self.ledger['mega']['h1']['status'], 'done')
+
+    def test_a_mega_copy_that_does_not_fit_either_leaves_the_old_one_and_is_not_fetched_again(self):
+        rows = self.unproven_clip()
+        a, b = self.lengths(42.0)
+        with a, b:
+            self.sync(rows, inner='annie')
+            r2 = self.sync(rows, inner='annie')
+        with open(os.path.join(self.lib, '2026', '12', 'annie', 'annie.mp4'), 'rb') as fh:
+            self.assertEqual(fh.read(), b'CLIP')
+        self.assertEqual(self.ledger['mega']['h1']['status'], 'not_better')
+        self.assertEqual((len(self.downloads), r2['plan']['candidates']), (1, []))
+
+    def test_when_the_mega_copy_is_the_same_video_the_library_copy_stays(self):
+        # user: same video (length + visual) -> the old AV1 encode is used, the new scripts are used
+        rows = self.unproven_clip()
+        a, b = self.lengths(300.0, same=True)
+        with a, b:
+            self.sync(rows, inner='annie')
+        with open(os.path.join(self.lib, '2026', '12', 'annie', 'annie.mp4'), 'rb') as fh:
+            self.assertEqual(fh.read(), b'CLIP')
+        self.assertEqual(self.ledger['mega']['h1']['status'], 'not_better')
+
+    def test_a_proven_video_is_still_never_fetched(self):
+        self.package('2026/12/annie', {'annie.mp4': b'CLIP', 'annie.funscript': b'{}'})
+        r = self.sync([row('h1', 'R/T/2026/12/annie.7z')], dry=True)
+        self.assertEqual((r['plan']['candidates'], r['plan']['present']), ([], 1))
 
     def test_two_failed_downloads_in_a_row_stop_the_run_because_the_link_is_broken(self):
         rows = [row(f'h{i}', f'R/T/2026/3/V{i}.7z') for i in range(5)]

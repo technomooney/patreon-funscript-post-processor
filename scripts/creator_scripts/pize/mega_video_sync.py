@@ -86,11 +86,17 @@ def plan(rows: list[dict], ledger: dict, idx: bz.LibIndex, known: set[str], matc
         if r['name'] == '?':
             out['unreadable'] += 1
         led = ledger['mega'].get(r['handle'])
-        if led and led.get('status') in ('done', 'present', 'empty'):
+        if led and led.get('status') in ('done', 'present', 'empty', 'not_better'):
             out['settled'] += 1
             continue
         stem = stem_of(r['name'])
         pair = pairs.get(r['handle'])
+        weak = _unproven_match(stem, pair, vids, idx, ledger)
+        if weak:            # the library only has a video kept for review here: this copy may be the scripts' own
+            parts = r['path'].split('/')
+            out['candidates'].append(dict(r, tier=parts[1] if len(parts) > 2 else '', stem=stem, replaces=weak,
+                                          locked=bool(led and led.get('status') == 'locked')))
+            continue
         if pair or bz.skey(stem) in known or idx.has_video(stem):
             out['present'] += 1
             entry = {'name': r['name'], 'size': r['size'], 'status': 'present', 'at': _now(), 'path': r['path']}
@@ -150,6 +156,61 @@ def mega_download(url: str, dest_dir: str) -> str | None:
         raise RateLimited(str(e))
     files = [f for f in os.listdir(dest_dir) if os.path.isfile(os.path.join(dest_dir, f))]
     return os.path.join(dest_dir, files[0]) if ok and files else None
+
+
+def _unproven_match(stem: str, pair: dict | None, vids: list[dict] | None, idx: bz.LibIndex, ledger: dict) -> str | None:
+    """'folder/file' of the library video this Mega file matches when that video is only kept for review
+    (ledger['unproven']), else None."""
+    unproven = ledger.get('unproven') or {}
+    if not unproven:
+        return None
+    if pair and vids:
+        v = vids[pair['video']]
+        if unproven.get(v['folder']) == v['file']:
+            return f"{v['folder']}/{v['file']}"
+    found = idx.find(stem)
+    if found and found[1] and Path(unproven.get(found[0], '')).stem == found[1]:
+        return f"{found[0]}/{unproven[found[0]]}"
+    return None
+
+
+def replace_unproven(base_path: str, lib: str, root: str, extracted: str, target: str, notes: list[str]) -> list[str]:
+    """A Mega copy of a video kept for review (*target* = 'folder/file' under *lib*): it takes the old one's place only when
+    its length fits the scripts exactly (post_videos.length_verdict 'fits') AND it is not the same video as the old one
+    (downloadContent._videos_are_similar: then the library's copy, usually the AV1 encode, stays -- user's rule); the old one
+    goes to .trash (journaled). Otherwise nothing changes. Returns the paths placed (relative to *lib*)."""
+    import check_funscripts as cf
+    import downloadContent as dc
+    from creator_scripts.pize import post_videos as pv      # (not at the top: post_videos -> pize_layout -> this module)
+    folder_rel, old_name = os.path.split(target)
+    folder = os.path.join(lib, folder_rel)
+    lengths = [d for d in (cf._funscript_duration(os.path.join(folder, f)) for f in os.listdir(folder)
+                           if f.lower().endswith('.funscript')) if d]
+    vids = sorted(p for p in _walk(extracted) if dc._is_video_filename(os.path.basename(p)))
+    for v in vids:
+        seconds = dc._video_duration(v)
+        kind, why = pv.length_verdict(lengths, seconds) if (seconds and lengths) else ('unknown', 'no length to compare')
+        if kind != 'fits':
+            notes.append(f'{target}: the Mega copy {os.path.basename(v)} does not fit the scripts either ({why or kind}) -- '
+                         'the old one stays')
+            continue
+        old = os.path.join(folder, old_name)
+        if os.path.exists(old) and dc._videos_are_similar(old, v):
+            # The same video (length, sound / frames): the library's copy -- usually the AV1 encode -- is kept, never
+            # replaced by a re-download; the bot zip's scripts are already the ones used.
+            notes.append(f'{target}: the Mega copy is the same video as the one kept -- the library copy stays')
+            return []
+        dst = os.path.join(folder, Path(old_name).stem + os.path.splitext(v)[1])
+        if os.path.exists(old):
+            bz._trash(base_path, old)
+        shutil.move(v, dst)
+        action_log.record('copy', dst=dst)
+        size = os.path.getsize(dst)
+        library_db.add_file(root, SCRIPT_ID, folder=library_db.rel_folder(root, folder), orig_name=os.path.basename(dst),
+                            cur_name=os.path.basename(dst), orig_size=size, cur_size=size, state='downloaded')
+        notes.append(f'{target}: replaced by the Mega copy, whose length fits the scripts')
+        return [os.path.relpath(dst, lib)]
+    return []
 
 
 def _walk(root_dir: str) -> list[str]:
@@ -271,11 +332,18 @@ def sync_videos(base_path: str, lib: str, root: str, link: str, ledger: dict, sa
                 say('  no known password opens it -- kept in .pending-mega, retried next run')
                 save()
                 continue
-            placed = place_videos(base_path, lib, root, idx, out_dir, c['stem'], known, res['notes'],
-                                 mm.path_month(c['path']) or bz.UNDATED)
+            if c.get('replaces'):
+                placed = replace_unproven(base_path, lib, root, out_dir, c['replaces'], res['notes'])
+                if placed:
+                    ledger['unproven'].pop(os.path.dirname(c['replaces']), None)
+                status = 'done' if placed else 'not_better'
+            else:
+                placed = place_videos(base_path, lib, root, idx, out_dir, c['stem'], known, res['notes'],
+                                      mm.path_month(c['path']) or bz.UNDATED)
+                status = 'done' if placed else 'empty'
             if led.get('archive') and os.path.isfile(led['archive']):
                 os.remove(led['archive'])
-            ledger['mega'][c['handle']] = {'name': c['name'], 'size': c['size'], 'status': 'done' if placed else 'empty',
+            ledger['mega'][c['handle']] = {'name': c['name'], 'size': c['size'], 'status': status,
                                            'at': _now(), 'path': c['path'], 'placed': placed}
             res['placed'].extend(placed)
             say(f'  -> {", ".join(placed) if placed else "nothing new inside (video already present)"}')

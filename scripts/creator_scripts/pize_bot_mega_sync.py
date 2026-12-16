@@ -212,6 +212,8 @@ def _fetch_one_link_at_a_time(base_path, lib, tasks, ledger, save, report):
             if res['wrong'] and not res['fitted']:
                 ledger.setdefault('post_links', {})[link] = 'wrong'
             kept += [os.path.join(t['folder'], n) for n in [res['fitted']] + [u for u, _ in res['unsure']] if n]
+            if res['unsure'] and not res['fitted']:        # a better copy (Mega) may replace it later, see mega_video_sync
+                ledger.setdefault('unproven', {})[rel] = res['unsure'][0][0]
             if res['fitted']:
                 ledger.setdefault('post_links', {})[link] = 'ok'
                 print(f'  "{rel}": got {res["fitted"]} (its length fits the scripts)')
