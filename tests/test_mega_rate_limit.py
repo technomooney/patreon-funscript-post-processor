@@ -210,6 +210,31 @@ class ForegroundTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class PollingProgressTests(unittest.TestCase):
+    def test_size_counts_files_inside_sub_folders_but_not_trash(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'Folder', 'sub'))
+            os.makedirs(os.path.join(d, '.trash'))
+            for rel, n in (('a', 5), ('Folder/b', 7), ('Folder/sub/c', 11), ('.trash/x', 999)):
+                with open(os.path.join(d, rel), 'wb') as f:
+                    f.write(b'0' * n)
+            self.assertEqual(dc._mega_dir_size(d), 23)
+
+    def test_progress_reports_growth_of_the_whole_link_since_the_start(self):
+        import sys
+        seen = []
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'old'), 'wb') as f:
+                f.write(b'0' * 1000)            # an earlier link's file in the same post folder
+            code = ('import os,time;d=os.environ["D"];os.makedirs(d+"/F");'
+                    'open(d+"/F/a","wb").write(b"1"*500);time.sleep(3)')
+            with mock.patch.dict(os.environ, {'D': d}):
+                r = dc._run_mega_get_polling([sys.executable, '-c', code], d, on_progress=seen.append)
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(seen)
+        self.assertEqual(seen[-1], 500)
+
+
 class MaxWaitTests(unittest.TestCase):
     def test_the_end_of_run_wait_is_a_positive_number_of_seconds(self):
         self.assertIsInstance(dc._MEGA_MAX_WAIT, int)

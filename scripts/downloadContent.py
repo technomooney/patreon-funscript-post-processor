@@ -4870,16 +4870,15 @@ def _mega_dir_size(download_dir: str) -> int:
     is still climbing, which only happens while mega-get is actively
     writing to its own (partial or final) output file.
     """
+    # recursive: a folder link lands in a sub-folder of download_dir, which a top-level scan would never see grow
     total = 0
-    try:
-        for entry in os.scandir(download_dir):
-            if entry.is_file():
-                try:
-                    total += entry.stat().st_size
-                except OSError:
-                    pass
-    except OSError:
-        pass
+    for root, dirs, files in os.walk(download_dir):
+        dirs[:] = [d for d in dirs if d != '.trash']
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass
     return total
 
 
@@ -4942,7 +4941,7 @@ def _mega_get_cmd(mega_get: str, url: str, download_dir: str) -> list[str]:
     return cmd + [url, download_dir if whole_folder else os.path.join(download_dir, '')]
 
 
-def _run_mega_get_polling(cmd: list[str], download_dir: str) -> subprocess.CompletedProcess:
+def _run_mega_get_polling(cmd: list[str], download_dir: str, on_progress=None) -> subprocess.CompletedProcess:
     """Run mega-get with no fixed overall timeout, polling _mega_dir_size()
     every _MEGA_POLL_INTERVAL seconds instead. Only gives up — killing the
     process — after _MEGA_STALL_POLLS consecutive checks show no growth at
@@ -4950,6 +4949,10 @@ def _run_mega_get_polling(cmd: list[str], download_dir: str) -> subprocess.Compl
     immediately since mega-get never writes a single byte for one; a
     genuinely large, still-downloading file just keeps resetting the count
     and is never cut off, however long it takes.
+
+    on_progress(bytes_so_far) is called every couple of seconds with how much
+    the download folder has grown since this call started (all files of the
+    link together, a folder link has several).
 
     Returns a CompletedProcess-alike. A stall is reported as returncode -1
     with an explanatory stderr message, distinguishable from any real
@@ -4959,9 +4962,10 @@ def _run_mega_get_polling(cmd: list[str], download_dir: str) -> subprocess.Compl
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         creationflags=_MEGA_WIN_FLAGS,
     )
-    last_size = _mega_dir_size(download_dir)
+    start_size = last_size = _mega_dir_size(download_dir)
     stalled = 0
     next_progress_check = time.time() + _MEGA_POLL_INTERVAL
+    next_display = time.time() + 2
     while True:
         # Waits for exit, but wakes up at least once a second so a real,
         # fast mega-get error/success is reported right away rather than
@@ -4972,6 +4976,9 @@ def _run_mega_get_polling(cmd: list[str], download_dir: str) -> subprocess.Compl
             return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
         except subprocess.TimeoutExpired:
             pass
+        if on_progress and time.time() >= next_display:
+            next_display = time.time() + 2
+            on_progress(max(0, _mega_dir_size(download_dir) - start_size))
         if time.time() < next_progress_check:
             continue
         next_progress_check = time.time() + _MEGA_POLL_INTERVAL
@@ -5249,7 +5256,9 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
         try:
             with net_stats.timed_process(url, 'mega-get', _MEGA_RATE_LIMIT_EXIT) as _run:
                 # no overall time limit: only killed if the download folder stops growing
-                result = _run_mega_get_polling(cmd, download_dir)
+                result = _run_mega_get_polling(
+                    cmd, download_dir,
+                    on_progress=lambda n: _set_status(f'  [mega.nz] downloading... {n / (1 << 20):.1f} MB'))
                 _run.exit_code = result.returncode
             external_log.record_result('mega-get', result, url)
         except OSError as e:
