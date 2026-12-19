@@ -1,7 +1,7 @@
 """Pixeldrain sync engine: classify what a pixeldrain source holds against what you already own, download the rest.
 
 Used by the "Pixeldrain repo sync" creator plugin and by plugins that find pixeldrain links elsewhere (e.g. in a
-Discord channel). See creator_scripts/pixeldrain_repo_sync.py for the user-facing description.
+Discord channel). See generic_tools/pixeldrain_repo_sync.py for the user-facing description.
 
   have      the id is recorded as done / already in the files table / the same original name+size is recorded /
             the file is on disk with the same size / the AV1 compressor's log says it processed that original

@@ -138,13 +138,27 @@ def _run_generate_audit_report(cfg: dict, fields: dict) -> None:
 
 def _run_creator_script(cfg: dict, fields: dict, sid: str) -> None:
     import creator_scripts_menu
+    import generic_tools
     module = creator_scripts_menu.load(sid)
-    if module is None:
+    if module is not None:
+        creator_scripts_menu.run_plugin(module, cfg['destination'], fields.get('options') or {})
+        return
+    tool = generic_tools.load(sid)      # a saved 'creator_script:<id>' step whose script became a generic tool
+    if tool is None:
         raise RuntimeError(f'creator script "{sid}" not found in scripts/creator_scripts/')
-    creator_scripts_menu.run_plugin(module, cfg['destination'], fields.get('options') or {})
+    generic_tools.run_tool(tool, cfg['destination'], fields.get('options') or {})
+
+
+def _run_tool(cfg: dict, fields: dict, sid: str) -> None:
+    import generic_tools
+    tool = generic_tools.load(sid)
+    if tool is None:
+        raise RuntimeError(f'tool "{sid}" not found in scripts/generic_tools/')
+    generic_tools.run_tool(tool, cfg['destination'], fields.get('options') or {})
 
 
 _CREATOR_SCRIPT_PREFIX = 'creator_script:'  # keep in sync with setup_unattended.CREATOR_SCRIPT_PREFIX
+_TOOL_PREFIX = 'tool:'                     # keep in sync with setup_unattended.TOOL_PREFIX
 
 _STEP_LABELS = {
     'sync_new_folders': 'Sync new folders',
@@ -214,6 +228,9 @@ def run_unattended(creator_folder: str) -> None:
             label = _STEP_LABELS.get(step_id, step_id)
             print(f"\n[{i}/{len(steps)}] === {label} ===")
             handler = _STEP_HANDLERS.get(step_id)
+            if handler is None and step_id.startswith(_TOOL_PREFIX):
+                sid = step_id[len(_TOOL_PREFIX):]
+                handler = lambda c, f, _sid=sid: _run_tool(c, f, _sid)
             if handler is None and step_id.startswith(_CREATOR_SCRIPT_PREFIX):
                 sid = step_id[len(_CREATOR_SCRIPT_PREFIX):]
                 handler = lambda c, f, _sid=sid: _run_creator_script(c, f, _sid)

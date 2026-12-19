@@ -16,7 +16,7 @@ import pixeldrain_util as pdu  # noqa: E402
 import pixeldrain_sync as prs  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from creator_scripts import pixeldrain_repo_sync as prsplug  # noqa: E402
+from generic_tools import pixeldrain_repo_sync as prsplug  # noqa: E402
 
 
 def remote(i, name, size=1000, sha=None):

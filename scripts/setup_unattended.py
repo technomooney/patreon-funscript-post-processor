@@ -54,6 +54,7 @@ _STEP_CATALOG = [
 _STEP_BY_ID = {step_id: (label, desc) for step_id, label, desc in _STEP_CATALOG}
 
 CREATOR_SCRIPT_PREFIX = 'creator_script:'
+TOOL_PREFIX = 'tool:'      # a generic tool (scripts/generic_tools/), independent of creator scripts
 
 
 def _catalog() -> list[tuple[str, str, str]]:
@@ -67,6 +68,10 @@ def _catalog() -> list[tuple[str, str, str]]:
         desc = (getattr(module, 'MENU_DESCRIPTION', '') or '').strip().splitlines()
         extra.append((CREATOR_SCRIPT_PREFIX + creator_scripts_menu.script_id(module),
                       f'Creator script: {label}', desc[0] if desc else 'creator-specific script'))
+    import generic_tools
+    for label, module in generic_tools.discover(quiet=True):
+        desc = (getattr(module, 'MENU_DESCRIPTION', '') or '').strip().splitlines()
+        extra.append((TOOL_PREFIX + generic_tools.script_id(module), f'Tool: {label}', desc[0] if desc else 'generic tool'))
     return _STEP_CATALOG + extra
 
 
@@ -74,7 +79,8 @@ def _plugin_options(sid: str, saved: dict) -> dict:
     """Ask creator script *sid*'s own unattended questions (its optional
     setup_unattended(current) hook), defaulting to *saved*."""
     import creator_scripts_menu
-    module = creator_scripts_menu.load(sid)
+    import generic_tools
+    module = creator_scripts_menu.load(sid) or generic_tools.load(sid)      # old saved ids of a tool that moved
     hook = getattr(module, 'setup_unattended', None) if module else None
     if not callable(hook):
         return dict(saved)
@@ -113,6 +119,8 @@ def _ask_step_fields(step_id: str, saved: dict, destination: str = '') -> dict:
     """Ask the specific questions for *step_id*, using *saved* (that step's
     previously-saved fields, {} if new) as defaults. Returns the new fields
     dict (never includes 'id' -- the caller adds that)."""
+    if step_id.startswith(TOOL_PREFIX):
+        return {'options': _plugin_options(step_id[len(TOOL_PREFIX):], saved.get('options', {}))}
     if step_id.startswith(CREATOR_SCRIPT_PREFIX):
         return {'options': _plugin_options(step_id[len(CREATOR_SCRIPT_PREFIX):], saved.get('options', {}))}
     if step_id == 'sync_new_folders':

@@ -1,16 +1,40 @@
 """Menu of creator-agnostic tools (the 't' option): generic utilities that work on any creator's folder, as
-opposed to the creator-specific scripts ('n'). A tool is a creator_scripts plugin that declares GENERIC_TOOL = True,
-so it keeps the same contract, undo journal and unattended-step support; it just is not listed under 'n'.
+opposed to the creator-specific scripts ('n'). A tool is a module in scripts/generic_tools/ (see its __init__ for the
+contract); it is independent of creator_scripts.
 
 Usage: python scripts/tools_menu.py
 """
 import os
 
-import creator_scripts_menu as csm
+import generic_tools
+
+
+def _ask_dir(prompt: str) -> str | None:
+    entered = input(prompt).strip().strip('"\'')
+    base_path = os.path.abspath(entered)
+    if not entered or not os.path.isdir(base_path):
+        print(f'Directory not found: {base_path}')
+        return None
+    return base_path
+
+
+def _undo_menu(tools: list[tuple[str, object]]) -> None:
+    for i, (label, module) in enumerate(tools, start=1):
+        print(f'  {i}) {label} [{generic_tools.script_id(module)}]')
+    choice = input(f"Undo which tool's last run? (1-{len(tools)}): ").strip()
+    if not (choice.isdigit() and 1 <= int(choice) <= len(tools)):
+        print('Cancelled.')
+        return
+    module = tools[int(choice) - 1][1]
+    base_path = _ask_dir('Folder it ran against: ')
+    if base_path is None:
+        return
+    import undo_last_action
+    undo_last_action.main(base_path, journal=generic_tools.script_id(module))
 
 
 def main() -> None:
-    tools = [(l, m) for l, m in csm.discover() if csm.is_generic(m)]
+    tools = generic_tools.discover()
     print()
     print('========================================')
     print('  Tools (work on any creator)')
@@ -32,17 +56,17 @@ def main() -> None:
         if choice in ('q', ''):
             return
         if choice == 'u':
-            csm._undo_menu(tools)
+            _undo_menu(tools)
             return
         if choice.isdigit() and 1 <= int(choice) <= len(tools):
             break
         print('Invalid choice.')
     label, module = tools[int(choice) - 1]
-    base_path = csm._ask_dir('Enter full directory path to process: ')
+    base_path = _ask_dir('Enter full directory path to process: ')
     if base_path is None:
         return
     print(f'\nRunning: {label}\n')
-    csm.run_plugin(module, base_path)
+    generic_tools.run_tool(module, base_path)
 
 
 if __name__ == '__main__':
