@@ -1,6 +1,6 @@
 """Download outcomes and report tables, stored in the library database instead of loose CSV files.
 
-Downloader-owned tables (migration track 'downloader' v2 to v6, see library_db.register_migration):
+Downloader-owned tables (migration track 'downloader' v2 to v7, see library_db.register_migration):
 
 * downloader_link_outcomes: one row per (folder, url) that failed or needs a human look, with WHY it failed (the
   HTTP status when we got one, a short reason, and whether the link is permanently dead so no run retries it).
@@ -95,7 +95,19 @@ _MIGRATION_V6 = [
     "ALTER TABLE downloader_run_stats ADD COLUMN started_epoch REAL",
     "ALTER TABLE downloader_run_stats ADD COLUMN note TEXT",
 ]
-_MIGRATIONS = ((2, _MIGRATION_V2), (3, _MIGRATION_V3), (4, _MIGRATION_V4), (5, _MIGRATION_V5), (6, _MIGRATION_V6))
+# Files of public MEGA links the generic Mega sync has fetched or recognised as already owned: one row per MEGA node, so a later
+# run (or a file the AV1 compressor has since renamed) is never fetched again. file_id points at the files table.
+_MIGRATION_V7 = [
+    """CREATE TABLE IF NOT EXISTS downloader_mega_links (
+        handle TEXT PRIMARY KEY,         -- the MEGA node handle
+        source_url TEXT, path TEXT, name TEXT, size INTEGER,
+        status TEXT NOT NULL,            -- done | adopted | pending | failed
+        file_id INTEGER,
+        first_attempt TEXT, last_attempt TEXT, updated_at TEXT
+    )""",
+]
+_MIGRATIONS = ((2, _MIGRATION_V2), (3, _MIGRATION_V3), (4, _MIGRATION_V4), (5, _MIGRATION_V5), (6, _MIGRATION_V6),
+               (7, _MIGRATION_V7))
 
 KINDS = ('failed', 'uncertain')
 

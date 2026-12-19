@@ -180,3 +180,33 @@ def list_folder(url: str, fetch=None) -> list[dict]:
     """Every node of the public folder *url* (see decrypt_nodes). *fetch*(handle) is injectable for tests."""
     handle, key = parse_link(url)
     return decrypt_nodes((fetch or _fetch_nodes)(handle), key)
+
+
+_FILE_LINK_KEY = re.compile(r'mega\.(?:nz|co\.nz)/file/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)')
+
+
+def is_file_link(url: str) -> bool:
+    """A link to one stand-alone file (mega.nz/file/<handle>#<key>)."""
+    return bool(_FILE_LINK_KEY.search(url or ''))
+
+
+def file_info(url: str, fetch=None) -> dict:
+    """{handle, name, size} of a stand-alone /file/ link, from MEGA's public-node answer (one metadata request) and the key
+    in the link; nothing is downloaded. MegaRefused when MEGA answers an error number, ValueError for a link without a usable key.
+    *fetch*(handle) is injectable for tests."""
+    m = _FILE_LINK_KEY.search(url or '')
+    if not m:
+        raise ValueError(f'not a MEGA file link with a key: {url!r}')
+    handle, key_b64 = m.groups()
+    data = (fetch or _fetch_file)(handle)
+    if not isinstance(data, dict):
+        raise MegaRefused(data if isinstance(data, int) else None, f'MEGA refused the file lookup (answer: {data!r:.80})')
+    key = _b64d(key_b64)
+    if len(key) != 32:
+        raise ValueError('the link carries no 32-byte file key')
+    w = struct.unpack('>8I', key)
+    key16 = struct.pack('>4I', w[0] ^ w[4], w[1] ^ w[5], w[2] ^ w[6], w[3] ^ w[7])
+    attr = _aes().new(key16, _aes().MODE_CBC, b'\0' * 16).decrypt(_b64d(data['at'])).rstrip(b'\0')
+    if not attr.startswith(b'MEGA{'):
+        raise ValueError('the file attributes do not decrypt with the key in the link')
+    return {'handle': handle, 'name': json.loads(attr[4:].decode('utf-8'))['n'], 'size': data.get('s') or 0}
