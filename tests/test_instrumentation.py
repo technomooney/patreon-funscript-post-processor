@@ -84,7 +84,7 @@ class CallSiteTests(unittest.TestCase):
                 mock.patch.object(dc, '_set_status'), \
                 contextlib.redirect_stdout(io.StringIO()):
             for code in (0, 6):
-                with mock.patch.object(dc.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, '', '')):
+                with mock.patch.object(dc, '_run_mega_get_polling', return_value=subprocess.CompletedProcess([], code, '', '')):
                     cd._until = 0
                     try:
                         dc.download_mega(None, 'https://mega.nz/file/AbCdEfGh#k', tmp)

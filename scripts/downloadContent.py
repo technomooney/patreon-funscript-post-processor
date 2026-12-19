@@ -4656,11 +4656,6 @@ _MEGA_WIN_FLAGS: int = (
     else 0
 )
 
-# Download timeout for mega-get in seconds. Default 30 minutes; override via MEGA_TIMEOUT_MINUTES.
-_env_mega_timeout = os.getenv('MEGA_TIMEOUT_MINUTES', '').strip()
-_MEGA_TIMEOUT: int = int(_env_mega_timeout) * 60 if _env_mega_timeout.isdigit() else 1800
-
-
 def _mega_server_responding() -> bool:
     """Return True if the MEGAcmd server is responding to mega-whoami.
 
@@ -4855,7 +4850,7 @@ def _iso_time(ts: float) -> str:
     return time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(ts))
 
 # The background worker (see _MegaWorker below) doesn't kill mega-get on a
-# fixed overall duration - most of what used to eat the full _MEGA_TIMEOUT
+# fixed overall duration - most of what used to eat a fixed timeout
 # wait turned out to be a dead link (file removed for a ToS violation,
 # account closed, ...) that mega-get just sits on producing nothing, not a
 # genuinely large download that needed the extra time. Instead it polls
@@ -5250,23 +5245,23 @@ def download_mega(_driver, url: str, download_dir: str) -> bool:
 
         print('  [mega.nz] running mega-get...' + (' (password-protected link)' if password else ''))
         _mega_cooldown.begin_attempt()
-        _set_status(f'  [mega.nz] downloading — timeout {_MEGA_TIMEOUT // 60} min...')
+        _set_status('  [mega.nz] downloading...')
         try:
             with net_stats.timed_process(url, 'mega-get', _MEGA_RATE_LIMIT_EXIT) as _run:
-                result = external_log.run(
-                    cmd, tool='mega-get', target=url,
-                    capture_output=True, text=True, timeout=_MEGA_TIMEOUT,
-                    creationflags=_MEGA_WIN_FLAGS,
-                )
+                # no overall time limit: only killed if the download folder stops growing
+                result = _run_mega_get_polling(cmd, download_dir)
                 _run.exit_code = result.returncode
-        except subprocess.TimeoutExpired:
-            _last_mega_filename_hint = _mega_filename_hint(download_dir, before)
-            print(f'  [mega.nz] download timed out after {_MEGA_TIMEOUT // 60} min (file: {_last_mega_filename_hint})')
-            _note_failure(link_probe.Verdict('mega_timeout', None, False))
-            return False
+            external_log.record_result('mega-get', result, url)
         except OSError as e:
             print(f'  [mega.nz] handler error: {e}')
             return False
+
+    if result.returncode == -1:
+        # our own stall kill (see _run_mega_get_polling), not a real mega-get exit code
+        _last_mega_filename_hint = _mega_filename_hint(download_dir, before)
+        print(f'  [mega.nz] download stalled -- {result.stderr} (file: {_last_mega_filename_hint})')
+        _note_failure(link_probe.Verdict('mega_timeout', None, False))
+        return False
 
     if result.stdout:
         for line in result.stdout.strip().splitlines():
